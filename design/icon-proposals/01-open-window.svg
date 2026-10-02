@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Image Viewer アイコン案01 — 風景の窓</title>
+  <desc id="desc">濃紺の角丸タイルに、白い表示ウィンドウ、ミント色の山並み、琥珀色の太陽。画像を大きく見渡す体験を表す。</desc>
+  <defs>
+    <clipPath id="open-window-landscape">
+      <rect x="62" y="74" width="132" height="112" rx="12"/>
+    </clipPath>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="54" fill="#172E43"/>
+  <rect x="48" y="60" width="160" height="140" rx="24" fill="#F5F8F4"/>
+  <rect x="62" y="74" width="132" height="112" rx="12" fill="#172E43"/>
+  <circle cx="160" cy="101" r="15" fill="#F8BD61"/>
+  <g clip-path="url(#open-window-landscape)">
+    <path d="M62 166 99 120 142 172 163 146 194 178V196H62Z" fill="#78DBC3"/>
+    <path d="m99 120 43 52 21-26 31 32v18h-63l-46-59Z" fill="#39AC9C"/>
+  </g>
+</svg>

@@ -1,0 +1,374 @@
+<Window x:Class="ImageViewer.Views.Windows.ViewerWindow" x:Name="ViewerRoot"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:ImageViewer.Views.UserControls"
+        Title="{Binding WindowTitle}" Width="1180" Height="800" MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterScreen" FontFamily="Yu Gothic UI, Segoe UI"
+        FontSize="14" UseLayoutRounding="True" AllowDrop="True"
+        Background="{DynamicResource ChromeBrush}"
+        Loaded="Window_Loaded" Closed="Window_Closed" PreviewKeyDown="Window_PreviewKeyDown"
+        DragOver="Window_DragOver" DragLeave="Window_DragLeave" Drop="Window_Drop"
+        Activated="Window_Activated" Deactivated="Window_Deactivated">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/ImageViewer;component/Themes/ViewerTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="WindowChromePanel" TargetType="FrameworkElement">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <!-- 画像がないときと全画面のときは、画像情報を隠します。 -->
+            <Style x:Key="ImageInformationPanel" TargetType="FrameworkElement" BasedOn="{StaticResource WindowChromePanel}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsEmpty}" Value="True">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <!-- 画像の移動ボタン。読み込み中の一時的な無効化では薄くせず、画像が 1 枚だけのときに薄くします。 -->
+            <Style x:Key="NavigationButton" TargetType="ButtonBase" BasedOn="{StaticResource IconButton}">
+                <Setter Property="Width" Value="32" />
+                <Setter Property="Height" Value="30" />
+                <Setter Property="FontSize" Value="12" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Opacity" Value="1" />
+                    </Trigger>
+                    <DataTrigger Binding="{Binding HasMultipleImages}" Value="False">
+                        <Setter Property="Opacity" Value="0.35" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <!-- 画像の左右に重ねる移動ボタン。マウスが画像の上にあるときだけ表示します。 -->
+            <Style x:Key="EdgeNavigationButton" TargetType="ButtonBase" BasedOn="{StaticResource FlatButton}">
+                <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="Width" Value="44" />
+                <Setter Property="Height" Value="64" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="12,0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Background" Value="{DynamicResource OverlayBrush}" />
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Opacity" Value="1" />
+                    </Trigger>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding IsMouseOver, ElementName=ImageViewport}" Value="True" />
+                            <Condition Binding="{Binding HasMultipleImages}" Value="True" />
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="Visibility" Value="Visible" />
+                    </MultiDataTrigger>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True" />
+                            <Condition Binding="{Binding IsFullScreenPlaybackControlsVisible, ElementName=ViewerRoot}" Value="False" />
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </MultiDataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="PlaybackButton" TargetType="ButtonBase" BasedOn="{StaticResource IconButton}">
+                <Setter Property="Width" Value="40" />
+                <Setter Property="Height" Value="40" />
+            </Style>
+            <Style x:Key="IconLabel" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Window.InputBindings>
+        <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenImageCommand}" />
+        <KeyBinding Key="O" Modifiers="Control+Shift" Command="{Binding OpenFolderCommand}" />
+        <KeyBinding Key="Left" Modifiers="Control" Command="{Binding PreviousFrameCommand}" />
+        <KeyBinding Key="Right" Modifiers="Control" Command="{Binding NextFrameCommand}" />
+    </Window.InputBindings>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ツールバー：開く操作・ファイル名・表示操作を 1 行にまとめます。 -->
+        <Border x:Name="ViewerToolbar" Style="{StaticResource WindowChromePanel}" Background="{DynamicResource ChromeBrush}"
+                BorderBrush="{DynamicResource ChromeBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="OpenActions" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource FlatButton}" Height="36" Command="{Binding OpenImageCommand}"
+                            ToolTip="画像を開く（Ctrl＋O）" AutomationProperties.Name="画像を開く">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource IconLabel}" Text="&#xE8E5;" />
+                            <TextBlock Text="開く" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}" Content="&#xE838;" Command="{Binding OpenFolderCommand}"
+                            ToolTip="フォルダーを開く（Ctrl＋Shift＋O）" AutomationProperties.Name="フォルダーを開く" />
+                </StackPanel>
+                <TextBlock x:Name="ToolbarFileName" Grid.Column="1" Text="{Binding FileName}" ToolTip="{Binding CurrentImagePath}"
+                           Margin="16,0" HorizontalAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}"
+                           Visibility="{Binding HasImage, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <StackPanel x:Name="ViewActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource IconButton}" Content="&#xE71F;" Click="ZoomOut_Click" IsEnabled="{Binding HasImage}"
+                            ToolTip="縮小（−）" AutomationProperties.Name="縮小" />
+                    <TextBlock x:Name="ZoomText" Width="52" Text="{Binding Zoom, ElementName=ImageViewer, StringFormat={}{0:P0}}"
+                               VerticalAlignment="Center" TextAlignment="Center" FontSize="13" Foreground="{DynamicResource SecondaryText}" />
+                    <Button Style="{StaticResource IconButton}" Content="&#xE8A3;" Click="ZoomIn_Click" IsEnabled="{Binding HasImage}"
+                            ToolTip="拡大（＋）" AutomationProperties.Name="拡大" />
+                    <Rectangle Style="{StaticResource ToolbarSeparator}" />
+                    <Button Style="{StaticResource IconButton}" Content="&#xE9A6;" Click="Fit_Click" IsEnabled="{Binding HasImage}"
+                            ToolTip="ウィンドウに合わせる（F）" AutomationProperties.Name="ウィンドウに合わせる" />
+                    <Button Style="{StaticResource TextIconButton}" Content="1:1" Click="ActualSize_Click" IsEnabled="{Binding HasImage}"
+                            ToolTip="実際のサイズ（1）" AutomationProperties.Name="実際のサイズ" />
+                    <Rectangle Style="{StaticResource ToolbarSeparator}" />
+                    <Button Style="{StaticResource IconButton}" Content="&#xE740;" Click="FullScreen_Click" IsEnabled="{Binding HasImage}"
+                            ToolTip="画像だけを全画面で表示（F11 / ダブルクリック）。Escで戻る" AutomationProperties.Name="全画面" />
+                    <Button Style="{StaticResource IconButton}" Content="&#xE713;" Click="Settings_Click"
+                            ToolTip="設定" AutomationProperties.Name="設定" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid x:Name="ImageViewport" Grid.Row="1" PreviewMouseLeftButtonDown="Viewport_MouseLeftButtonDown">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Background" Value="{DynamicResource CanvasBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True">
+                            <Setter Property="Background" Value="Black" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <controls:ViewerImage x:Name="ImageViewer" ImageSource="{Binding CurrentImage}" PreserveViewportOnFrameChange="{Binding PreserveViewportOnFrameChange}"
+                                  IsFullScreen="{Binding IsFullScreen, ElementName=ViewerRoot}" />
+
+            <Button x:Name="PreviousImageOverlayButton" Style="{StaticResource EdgeNavigationButton}" HorizontalAlignment="Left"
+                    Content="&#xE76B;" Command="{Binding PreviousImageCommand}" ToolTip="前の画像（←）" AutomationProperties.Name="前の画像" />
+            <Button x:Name="NextImageOverlayButton" Style="{StaticResource EdgeNavigationButton}" HorizontalAlignment="Right"
+                    Content="&#xE76C;" Command="{Binding NextImageCommand}" ToolTip="次の画像（→）" AutomationProperties.Name="次の画像" />
+
+            <!-- 画像がないときの案内。 -->
+            <Grid x:Name="EmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24" MaxWidth="560">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="{Binding IsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Rectangle RadiusX="12" RadiusY="12" Stroke="{DynamicResource SurfaceBorderBrush}" StrokeThickness="1.5" StrokeDashArray="4 3" />
+                <StackPanel Margin="56,40">
+                    <Viewbox Width="72" Height="72" HorizontalAlignment="Center">
+                        <Canvas Width="256" Height="256">
+                            <Rectangle Canvas.Left="72" Canvas.Top="28" Width="142" Height="172" RadiusX="19" RadiusY="19" Fill="#16385D">
+                                <Rectangle.RenderTransform>
+                                    <RotateTransform Angle="8" CenterX="71" CenterY="86" />
+                                </Rectangle.RenderTransform>
+                            </Rectangle>
+                            <Rectangle Canvas.Left="49" Canvas.Top="49" Width="162" Height="172" RadiusX="20" RadiusY="20" Fill="#57D2E6">
+                                <Rectangle.RenderTransform>
+                                    <RotateTransform Angle="-4" CenterX="81" CenterY="86" />
+                                </Rectangle.RenderTransform>
+                            </Rectangle>
+                            <Rectangle Canvas.Left="28" Canvas.Top="72" Width="172" Height="160" RadiusX="22" RadiusY="22" Fill="#176BD9" />
+                            <Rectangle Canvas.Left="42" Canvas.Top="86" Width="144" Height="132" RadiusX="10" RadiusY="10" Fill="White" />
+                            <Canvas>
+                                <Canvas.Clip>
+                                    <RectangleGeometry Rect="42,86,144,132" RadiusX="10" RadiusY="10" />
+                                </Canvas.Clip>
+                                <Ellipse Canvas.Left="138" Canvas.Top="98" Width="30" Height="30" Fill="#57D2E6" />
+                                <Path Data="M24,220 L93,134 Q98,128 103,135 L173,220 Z" Fill="#57D2E6" />
+                                <Path Data="M86,218 L140,157 Q145,151 150,157 L204,218 Z" Fill="#176BD9" />
+                                <Path Data="M42,204 L186,204 L186,224 L42,224 Z" Fill="#176BD9" />
+                            </Canvas>
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Image Viewer" FontSize="26" FontWeight="SemiBold" Margin="0,20,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource PrimaryText}" />
+                    <TextBlock Text="画像を、気軽に。" FontSize="15" Margin="0,6,0,24" HorizontalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
+                    <WrapPanel HorizontalAlignment="Center">
+                        <Button Style="{StaticResource AccentButton}" Command="{Binding OpenImageCommand}" Margin="4" AutomationProperties.Name="画像を開く">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource IconLabel}" Text="&#xE8E5;" />
+                                <TextBlock Text="画像を開く" Margin="8,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource SecondaryButton}" Command="{Binding OpenFolderCommand}" Margin="4" AutomationProperties.Name="フォルダーを開く">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource IconLabel}" Text="&#xE838;" />
+                                <TextBlock Text="フォルダーを開く" Margin="8,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+                    <TextBlock Text="またはファイルやフォルダーをここへドラッグ＆ドロップ" Margin="0,14,0,0" FontSize="12"
+                               HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource TertiaryText}" />
+                    <Rectangle Height="1" Fill="{DynamicResource ChromeBorderBrush}" Margin="0,24,0,16" />
+                    <WrapPanel HorizontalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Margin="8,4">
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Text="← →" /></Border>
+                            <TextBlock Text="前後の画像" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="8,4">
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Text="Ctrl＋ホイール" /></Border>
+                            <TextBlock Text="拡大・縮小" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="8,4">
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Text="F11" /></Border>
+                            <TextBlock Text="全画面" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
+                        </StackPanel>
+                    </WrapPanel>
+                </StackPanel>
+            </Grid>
+
+            <Border x:Name="LoadingIndicator" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16" Padding="14,6"
+                    Background="{DynamicResource OverlayBrush}" CornerRadius="14" IsHitTestVisible="False">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsAnimationFrameLoading}" Value="True" />
+                                    <Condition Binding="{Binding IsPlaying}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                            <DataTrigger Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="読み込み中…" FontSize="12" Foreground="{DynamicResource PrimaryText}" />
+            </Border>
+
+            <!-- ドラッグ中のファイルを受け付けることを示します。 -->
+            <Grid x:Name="DropOverlay" Visibility="Collapsed" IsHitTestVisible="False" Background="#33176BD9">
+                <Rectangle Margin="12" RadiusX="10" RadiusY="10" Stroke="{DynamicResource AccentLightBrush}" StrokeThickness="2" StrokeDashArray="5 3" />
+                <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20,12" CornerRadius="8" Background="{DynamicResource OverlayBrush}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource IconLabel}" Text="&#xE896;" FontSize="20" Foreground="{DynamicResource AccentLightBrush}" />
+                        <TextBlock Text="ドロップして開く" Margin="10,0,0,0" FontSize="16" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryText}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- アニメーションの再生バー。全画面では画像の上に重ねて表示します。 -->
+        <Border x:Name="AnimationControlsBar" Panel.ZIndex="2" BorderBrush="{DynamicResource ChromeBorderBrush}" BorderThickness="0,1,0,0" Padding="8,4,16,4">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Grid.Row" Value="2" />
+                    <Setter Property="Background" Value="{DynamicResource ChromeBrush}" />
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasAnimation}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True">
+                            <Setter Property="Grid.Row" Value="1" />
+                            <Setter Property="VerticalAlignment" Value="Bottom" />
+                            <Setter Property="Margin" Value="24" />
+                            <Setter Property="MaxWidth" Value="960" />
+                            <Setter Property="CornerRadius" Value="8" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="Background" Value="{DynamicResource OverlayBrush}" />
+                        </DataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True" />
+                                <Condition Binding="{Binding IsFullScreenPlaybackControlsVisible, ElementName=ViewerRoot}" Value="False" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Grid KeyboardNavigation.TabNavigation="Continue">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="AnimationPlayPauseButton" Command="{Binding TogglePlaybackCommand}"
+                            ToolTip="再生 / 一時停止（Space）" AutomationProperties.Name="{Binding PlayPauseText}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource PlaybackButton}">
+                                <Setter Property="Content" Value="&#xE768;" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                        <Setter Property="Content" Value="&#xE769;" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button x:Name="AnimationStopButton" Content="&#xE71A;" Command="{Binding StopAnimationCommand}"
+                            Style="{StaticResource PlaybackButton}" ToolTip="停止して先頭フレームに戻る（Home）" AutomationProperties.Name="停止して先頭フレームに戻る" />
+                    <Button x:Name="AnimationPreviousFrameButton" Content="&#xE892;" Command="{Binding PreviousFrameCommand}"
+                            Style="{StaticResource PlaybackButton}" ToolTip="1 フレーム戻る（Ctrl＋←）" AutomationProperties.Name="1 フレーム戻る" />
+                    <Button x:Name="AnimationNextFrameButton" Content="&#xE893;" Command="{Binding NextFrameCommand}"
+                            Style="{StaticResource PlaybackButton}" ToolTip="1 フレーム進む（Ctrl＋→）" AutomationProperties.Name="1 フレーム進む" />
+                </StackPanel>
+                <Slider x:Name="AnimationSeekSlider" Grid.Column="1" Minimum="0" Maximum="{Binding AnimationDurationMilliseconds}"
+                        Value="{Binding AnimationPositionMilliseconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        SmallChange="10" LargeChange="1000" IsMoveToPointEnabled="True" MinHeight="36" VerticalAlignment="Center" Margin="12,0"
+                        PreviewMouseLeftButtonDown="AnimationSeekSlider_PreviewMouseLeftButtonDown"
+                        ToolTip="再生位置を変更（一時停止します）。← / → で微調整、Home / End で先頭 / 末尾"
+                        AutomationProperties.Name="アニメーションの再生位置" AutomationProperties.HelpText="位置を変更すると一時停止します。" />
+                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding AnimationTimeText}" FontFamily="Consolas" FontSize="13" Foreground="{DynamicResource PrimaryText}" HorizontalAlignment="Right" />
+                    <TextBlock Text="{Binding AnimationFrameText}" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource SecondaryText}" HorizontalAlignment="Right" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- フッター：画像の移動と情報、操作の案内を 1 行にまとめます。 -->
+        <Border x:Name="ViewerFooter" Style="{StaticResource WindowChromePanel}" Grid.Row="3" Background="{DynamicResource ChromeBrush}"
+                BorderBrush="{DynamicResource ChromeBorderBrush}" BorderThickness="0,1,0,0" Padding="8,3,16,3" MinHeight="36">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="ImageInformationBar" Style="{StaticResource ImageInformationPanel}" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                    <Button Style="{StaticResource NavigationButton}" Content="&#xE76B;" Command="{Binding PreviousImageCommand}"
+                            ToolTip="前の画像（←）" AutomationProperties.Name="前の画像" />
+                    <TextBlock Text="{Binding PositionText}" MinWidth="56" Margin="4,0" TextAlignment="Center" VerticalAlignment="Center"
+                               FontSize="12" Foreground="{DynamicResource PrimaryText}" />
+                    <Button Style="{StaticResource NavigationButton}" Content="&#xE76C;" Command="{Binding NextImageCommand}"
+                            ToolTip="次の画像（→）" AutomationProperties.Name="次の画像" />
+                    <Rectangle Style="{StaticResource ToolbarSeparator}" Height="16" />
+                    <TextBlock Text="{Binding ImageDetails}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
+                </StackPanel>
+                <TextBlock x:Name="ViewerStatusBar" Style="{StaticResource WindowChromePanel}" Grid.Column="1" Text="{Binding StatusMessage}"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusMessage}" FontSize="12" Margin="8,0,0,0"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TertiaryText}" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

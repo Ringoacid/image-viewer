@@ -1,0 +1,399 @@
+using ImageViewer.Models;
+using SkiaSharp;
+using System.Collections;
+using System.IO;
+using System.Text;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace ImageViewer.Helpers;
+
+/// <summary>GIF/WebP の表示時間を読み、使用するフレームをメモリの上限内で合成します。</summary>
+public static class ViewerImageDecoder
+{
+    private const int MaximumFrames = 10_000;
+    private const long MaximumCanvasBytes = 64L * 1024 * 1024;
+    private const long EagerDecodeBytes = 32L * 1024 * 1024;
+    private const long MaximumEncodedBytes = 128L * 1024 * 1024;
+
+    public static DecodedViewerImage Decode(string path, bool decodeAnimation = true)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (!decodeAnimation) return DecodeStatic(path);
+
+        // 書き換え・削除を防ぎ、メタデータの事前検査とデコードの対象を一致させます。
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Span<byte> signature = stackalloc byte[12];
+        AnimationMetadata? metadata = null;
+        if (stream.Length >= signature.Length)
+        {
+            stream.ReadExactly(signature);
+            if (signature[..6].SequenceEqual("GIF87a"u8) || signature[..6].SequenceEqual("GIF89a"u8))
+            {
+                CheckEncodedSize(stream.Length);
+                stream.Position = 0;
+                try { metadata = ReadGifMetadata(stream); }
+                catch (EndOfStreamException) { throw InvalidAnimation(); }
+            }
+            else if (signature[..4].SequenceEqual("RIFF"u8) && signature[8..12].SequenceEqual("WEBP"u8))
+            {
+                CheckEncodedSize(stream.Length);
+                stream.Position = 0;
+                try { metadata = ReadWebPMetadata(stream); }
+                catch (EndOfStreamException) { throw InvalidAnimation(); }
+            }
+        }
+
+        if (metadata is null || metadata.Durations.Count <= 1) return DecodeStatic(path);
+
+        SKData? data = null;
+        SkiaAnimationFrames? frames = null;
+        try
+        {
+            stream.Position = 0;
+            // 圧縮データだけをコピーし、再生中に元ファイルをロックし続けないようにします。
+            data = SKData.Create(stream) ?? throw InvalidAnimation();
+            frames = new SkiaAnimationFrames(data, metadata);
+            data = null; // 所有権をフレームコレクションへ移します。
+            _ = frames[0]; // 初回読み込みのエラーは、ファイルを開く段階で報告します。
+            if ((long)metadata.Width * metadata.Height * 4 * frames.Count <= EagerDecodeBytes)
+            {
+                var images = new BitmapSource[frames.Count];
+                for (int i = 0; i < images.Length; i++) images[i] = frames[i];
+                return new DecodedViewerImage(images, metadata.Durations, metadata.LoopCount);
+            }
+            var image = new DecodedViewerImage(frames, metadata.Durations, metadata.LoopCount);
+            frames = null;
+            return image;
+        }
+        finally
+        {
+            frames?.Dispose();
+            data?.Dispose();
+        }
+    }
+
+    private static DecodedViewerImage DecodeStatic(string path)
+    {
+        using var mat = OpenCvWpfHelper.LoadImage(path);
+        if (mat.Empty()) throw new IOException($"「{Path.GetFileName(path)}」の画像形式を読み込めません。");
+        return new DecodedViewerImage([OpenCvWpfHelper.ToBitmapSource(mat)], [TimeSpan.FromMilliseconds(100)]);
+    }
+
+    private static AnimationMetadata ReadGifMetadata(Stream stream)
+    {
+        using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: true);
+        Skip(stream, 6);
+        int width = reader.ReadUInt16(), height = reader.ReadUInt16();
+        var metadata = new AnimationMetadata(width, height);
+        byte flags = reader.ReadByte();
+        Skip(stream, 2);
+        if ((flags & 0x80) != 0) Skip(stream, 3L * (1 << ((flags & 7) + 1)));
+        int duration = 0;
+
+        while (stream.Position < stream.Length)
+        {
+            switch (reader.ReadByte())
+            {
+                case 0x3B: // Trailer
+                    if (metadata.Durations.Count == 0) throw InvalidAnimation();
+                    return metadata;
+                case 0x21: // Extension
+                    byte label = reader.ReadByte();
+                    if (label == 0xF9)
+                    {
+                        if (reader.ReadByte() != 4) throw InvalidAnimation();
+                        reader.ReadByte(); // Packed fields; composition is handled by Skia.
+                        duration = reader.ReadUInt16() * 10;
+                        reader.ReadByte(); // Transparent color index.
+                        if (reader.ReadByte() != 0) throw InvalidAnimation();
+                    }
+                    else if (label == 0xFF)
+                    {
+                        int identifierSize = reader.ReadByte();
+                        byte[] identifier = ReadBytes(reader, identifierSize);
+                        bool hasLoopCount = identifier.AsSpan().SequenceEqual("NETSCAPE2.0"u8)
+                            || identifier.AsSpan().SequenceEqual("ANIMEXTS1.0"u8);
+                        int size;
+                        while ((size = reader.ReadByte()) != 0)
+                        {
+                            byte[] data = ReadBytes(reader, size);
+                            if (hasLoopCount && size == 3 && data[0] == 1)
+                            {
+                                int repeats = data[1] | (data[2] << 8);
+                                metadata.LoopCount = repeats == 0 ? 0 : repeats + 1;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        SkipSubBlocks(reader);
+                        // A Graphic Control Extension also applies to a plain text block.
+                        if (label == 0x01) duration = 0;
+                    }
+                    break;
+                case 0x2C: // Image descriptor
+                    int left = reader.ReadUInt16(), top = reader.ReadUInt16();
+                    int frameWidth = reader.ReadUInt16(), frameHeight = reader.ReadUInt16();
+                    ValidateFrameBounds(metadata, left, top, frameWidth, frameHeight);
+                    byte frameFlags = reader.ReadByte();
+                    if ((frameFlags & 0x80) != 0) Skip(stream, 3L * (1 << ((frameFlags & 7) + 1)));
+                    reader.ReadByte(); // Minimum LZW code size.
+                    SkipSubBlocks(reader);
+                    metadata.AddFrame(duration);
+                    duration = 0;
+                    break;
+                default:
+                    throw InvalidAnimation();
+            }
+        }
+        throw InvalidAnimation();
+    }
+
+    private static AnimationMetadata? ReadWebPMetadata(Stream stream)
+    {
+        using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: true);
+        Skip(stream, 4);
+        long end = 8L + reader.ReadUInt32();
+        if (end < 12 || end > stream.Length) throw InvalidAnimation();
+        Skip(stream, 4);
+        AnimationMetadata? metadata = null;
+        bool hasAnimationFlag = false, hasAnimationHeader = false;
+        int loopCount = 1;
+
+        while (stream.Position < end)
+        {
+            if (end - stream.Position < 8) throw InvalidAnimation();
+            string chunk = Encoding.ASCII.GetString(ReadBytes(reader, 4));
+            uint size = reader.ReadUInt32();
+            long payloadEnd = stream.Position + size;
+            long paddedEnd = payloadEnd + (size & 1);
+            if (paddedEnd > end) throw InvalidAnimation();
+            switch (chunk)
+            {
+                case "VP8X":
+                    if (size < 10 || metadata is not null) throw InvalidAnimation();
+                    hasAnimationFlag = (reader.ReadByte() & 0x02) != 0;
+                    Skip(stream, 3);
+                    int width = ReadUInt24(reader) + 1, height = ReadUInt24(reader) + 1;
+                    metadata = new AnimationMetadata(width, height);
+                    break;
+                case "ANIM":
+                    if (!hasAnimationFlag) break;
+                    if (size < 6 || hasAnimationHeader) throw InvalidAnimation();
+                    Skip(stream, 4); // Background color is handled by the native decoder.
+                    loopCount = reader.ReadUInt16(); // WebP stores total passes directly.
+                    hasAnimationHeader = true;
+                    break;
+                case "ANMF":
+                    if (!hasAnimationFlag) break;
+                    if (size < 16 || metadata is null || !hasAnimationHeader)
+                        throw InvalidAnimation();
+                    int left = ReadUInt24(reader) * 2, top = ReadUInt24(reader) * 2;
+                    int frameWidth = ReadUInt24(reader) + 1, frameHeight = ReadUInt24(reader) + 1;
+                    ValidateFrameBounds(metadata, left, top, frameWidth, frameHeight);
+                    metadata.AddFrame(ReadUInt24(reader));
+                    break;
+            }
+            stream.Position = paddedEnd;
+        }
+        if (!hasAnimationFlag) return null;
+        if (metadata is null || metadata.Durations.Count == 0 || !hasAnimationHeader) throw InvalidAnimation();
+        metadata.LoopCount = loopCount;
+        return metadata;
+    }
+
+    private static void ValidateFrameBounds(AnimationMetadata metadata, int left, int top, int width, int height)
+    {
+        if (width <= 0 || height <= 0 || (long)left + width > metadata.Width || (long)top + height > metadata.Height)
+            throw InvalidAnimation();
+    }
+
+    private static int ReadUInt24(BinaryReader reader) =>
+        reader.ReadByte() | (reader.ReadByte() << 8) | (reader.ReadByte() << 16);
+
+    private static byte[] ReadBytes(BinaryReader reader, int size)
+    {
+        byte[] data = reader.ReadBytes(size);
+        if (data.Length != size) throw InvalidAnimation();
+        return data;
+    }
+
+    private static void SkipSubBlocks(BinaryReader reader)
+    {
+        int size;
+        while ((size = reader.ReadByte()) != 0) Skip(reader.BaseStream, size);
+    }
+
+    private static void Skip(Stream stream, long size)
+    {
+        if (size < 0 || size > stream.Length - stream.Position) throw InvalidAnimation();
+        stream.Position += size;
+    }
+
+    private static void CheckEncodedSize(long size)
+    {
+        if (size > MaximumEncodedBytes)
+            throw new IOException("アニメーション画像のファイルが大きすぎます（上限 128 MB）。先頭フレームのみの表示で開いてください。");
+    }
+
+    private static IOException InvalidAnimation() => new("アニメーション画像のデータが不正、または途中で切れています。");
+
+    private sealed class AnimationMetadata
+    {
+        public int Width { get; }
+        public int Height { get; }
+        public int LoopCount { get; set; } = 1;
+        public List<TimeSpan> Durations { get; } = [];
+
+        public AnimationMetadata(int width, int height)
+        {
+            if (width <= 0 || height <= 0) throw InvalidAnimation();
+            Width = width;
+            Height = height;
+        }
+
+        public void AddFrame(int durationMilliseconds)
+        {
+            int count = Durations.Count + 1;
+            long canvasBytes = (long)Width * Height * 4;
+            if (count > MaximumFrames || canvasBytes > MaximumCanvasBytes)
+                throw new IOException("アニメーション画像が大きすぎます（上限 10,000 フレーム、1 フレーム 64 MB）。先頭フレームのみの表示で開いてください。");
+            Durations.Add(TimeSpan.FromMilliseconds(durationMilliseconds <= 0 ? 100 : Math.Max(10, durationMilliseconds)));
+        }
+    }
+
+    private sealed class SkiaAnimationFrames : ICachedViewerFrames
+    {
+        // キャッシュを調べる UI は、バックグラウンドのデコード完了を待ちません。
+        private readonly object cacheGate = new();
+        private readonly object decodeGate = new();
+        private readonly SKData data;
+        private readonly SKCodec codec;
+        private readonly SKBitmap canvas;
+        private readonly SKImageInfo imageInfo;
+        private readonly SKCodecFrameInfo[] frameInfo;
+        private readonly long canvasBytes;
+        private readonly int cacheCapacity;
+        private readonly Dictionary<int, CachedFrame> cache = [];
+        private readonly LinkedList<int> recentlyUsed = new();
+        private int canvasFrameIndex = -1;
+        private bool disposed;
+
+        public int Count => frameInfo.Length;
+
+        public SkiaAnimationFrames(SKData data, AnimationMetadata metadata)
+        {
+            this.data = data;
+            try
+            {
+                codec = SKCodec.Create(data) ?? throw InvalidAnimation();
+                if (codec.Info.Width != metadata.Width || codec.Info.Height != metadata.Height
+                    || codec.FrameCount != metadata.Durations.Count)
+                    throw InvalidAnimation();
+                frameInfo = codec.FrameInfo;
+                if (frameInfo.Length != metadata.Durations.Count) throw InvalidAnimation();
+                imageInfo = new SKImageInfo(metadata.Width, metadata.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+                canvasBytes = (long)imageInfo.RowBytes * imageInfo.Height;
+                cacheCapacity = Math.Max(1, (int)(MaximumCanvasBytes / canvasBytes));
+                canvas = new SKBitmap(imageInfo);
+                if (canvas.GetPixels() == IntPtr.Zero) throw new IOException("アニメーションの作業用メモリを確保できませんでした。");
+            }
+            catch
+            {
+                canvas?.Dispose();
+                codec?.Dispose();
+                throw;
+            }
+        }
+
+        public BitmapSource this[int index]
+        {
+            get
+            {
+                if (TryGetCachedFrame(index, out var cached)) return cached!;
+                lock (decodeGate)
+                {
+                    if (TryGetCachedFrame(index, out cached)) return cached!;
+                    int prior = canvasFrameIndex;
+                    int required = frameInfo[index].RequiredFrame;
+                    bool canReuseCanvas = required >= 0 && prior >= required && prior < index
+                        && frameInfo[prior].DisposalMethod != SKCodecAnimationDisposalMethod.RestorePrevious;
+                    if (!canReuseCanvas)
+                    {
+                        prior = -1;
+                        canvas.Erase(SKColors.Transparent);
+                    }
+                    // PriorFrame=-1 は、必要な差分と disposal の再構成を Skia に任せます。
+                    var result = codec.GetPixels(imageInfo, canvas.GetPixels(), canvas.RowBytes,
+                        new SKCodecOptions(index, prior));
+                    if (result != SKCodecResult.Success)
+                    {
+                        canvasFrameIndex = -1;
+                        throw new IOException($"アニメーションの {index + 1} フレーム目を読み込めませんでした。 {result}");
+                    }
+                    canvasFrameIndex = index;
+                    var image = BitmapSource.Create(imageInfo.Width, imageInfo.Height, 96, 96,
+                        PixelFormats.Pbgra32, null, canvas.GetPixels(), checked(canvas.RowBytes * imageInfo.Height), canvas.RowBytes);
+                    image.Freeze();
+                    lock (cacheGate)
+                    {
+                        ObjectDisposedException.ThrowIf(disposed, this);
+                        while (cache.Count >= cacheCapacity)
+                        {
+                            int oldest = recentlyUsed.First!.Value;
+                            recentlyUsed.RemoveFirst();
+                            cache.Remove(oldest);
+                        }
+                        cache[index] = new CachedFrame(image, recentlyUsed.AddLast(index));
+                    }
+                    return image;
+                }
+            }
+        }
+
+        public bool TryGetCachedFrame(int index, out BitmapSource? frame)
+        {
+            if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+            lock (cacheGate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                if (cache.TryGetValue(index, out var cached))
+                {
+                    recentlyUsed.Remove(cached.Node);
+                    recentlyUsed.AddLast(cached.Node);
+                    frame = cached.Image;
+                    return true;
+                }
+                frame = null;
+                return false;
+            }
+        }
+
+        public IEnumerator<BitmapSource> GetEnumerator()
+        {
+            for (int i = 0; i < Count; i++) yield return this[i];
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public void Dispose()
+        {
+            lock (cacheGate)
+            {
+                if (disposed) return;
+                disposed = true;
+                cache.Clear();
+                recentlyUsed.Clear();
+            }
+            lock (decodeGate)
+            {
+                canvas.Dispose();
+                codec.Dispose();
+                data.Dispose();
+            }
+        }
+
+        private sealed record CachedFrame(BitmapSource Image, LinkedListNode<int> Node);
+    }
+}

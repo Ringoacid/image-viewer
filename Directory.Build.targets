@@ -1,0 +1,20 @@
+<Project>
+
+  <!--
+    パッケージに含まれる不要なネイティブファイルを出力から外します。
+    libSkiaSharp.pdbはデバッグシンボル（約84MB）で、実行時には読み込まれません。
+    opencv_videoio_ffmpegは動画入出力用（約28MB）で、静止画のImRead/ImDecodeでは読み込まれません。
+    検証プロジェクトも同じ構成で実行するよう、リポジトリ全体に適用します。
+  -->
+  <Target Name="ExcludeUnusedNativeAssets" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <!-- RIDを指定した発行（release.ps1）では、出力先の直下へコピーされる項目が対象です。 -->
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)"
+                            Condition="'%(Filename)%(Extension)' == 'libSkiaSharp.pdb' or $([System.String]::Copy('%(Filename)').StartsWith('opencv_videoio_ffmpeg'))" />
+      <!-- RIDを指定しないビルド（dotnet runや検証）では、runtimes配下へコピーされる項目が対象です。 -->
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)"
+                                    Condition="'%(Filename)%(Extension)' == 'libSkiaSharp.pdb' or $([System.String]::Copy('%(Filename)').StartsWith('opencv_videoio_ffmpeg'))" />
+    </ItemGroup>
+  </Target>
+
+</Project>

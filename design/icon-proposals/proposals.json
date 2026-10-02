@@ -1,0 +1,42 @@
+[
+  {
+    "id": "01",
+    "file": "01-open-window.svg",
+    "name": "風景の窓",
+    "tagline": "画像ビューアらしさが、一目で伝わる。",
+    "description": "表示ウィンドウの中に、山並みと太陽を配置。濃紺・ミント・琥珀の配色で、落ち着きと親しみやすさを両立しました。",
+    "strength": "用途の伝わりやすさと、小サイズでの安定感。",
+    "palette": ["#172E43", "#F5F8F4", "#78DBC3", "#F8BD61"],
+    "recommended": true
+  },
+  {
+    "id": "02",
+    "file": "02-photo-stack.svg",
+    "name": "フォトスタック",
+    "tagline": "フォルダーの写真を、次々に見る。",
+    "description": "ずらして重ねた写真カードで、連続して画像を閲覧する操作を表現。透明な外周と、青・シアンの明快な輪郭が特徴です。",
+    "strength": "画像の束という意味と、軽やかなシルエット。",
+    "palette": ["#176BD9", "#57D2E6", "#16385D", "#FFFFFF"],
+    "recommended": false
+  },
+  {
+    "id": "03",
+    "file": "03-focus-eye.svg",
+    "name": "ひとみの風景",
+    "tagline": "「見る」を、独自の形にする。",
+    "description": "琥珀色の目の輪郭と、中央の風景を組み合わせたマーク。タイルに頼らず、見るという行為を直接表しました。",
+    "strength": "独自性。小サイズでは目の輪郭が主役。",
+    "palette": ["#F4B544", "#EF7053", "#202A3A", "#FFF3D6"],
+    "recommended": false
+  },
+  {
+    "id": "04",
+    "file": "04-prism-v.svg",
+    "name": "プリズムV",
+    "tagline": "Viewer の頭文字を、折り重なる面で。",
+    "description": "写真をめくる折り目と、Viewer の V を組み合わせた抽象的なマーク。ミントとコーラルの大きな面が、小さな表示でも残ります。",
+    "strength": "ブランドとしての覚えやすさと、シンプルな構造。",
+    "palette": ["#2D2447", "#8DE0CD", "#FF947E", "#DA726E"],
+    "recommended": false
+  }
+]

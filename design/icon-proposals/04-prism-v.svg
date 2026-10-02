@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Image Viewer アイコン案04 — プリズムV</title>
+  <desc id="desc">深い紫の角丸タイルに、ミントとコーラルの二枚の面で描いたV。Viewerの頭文字と、写真をめくる折り目を組み合わせたマーク。</desc>
+  <rect x="16" y="16" width="224" height="224" rx="54" fill="#2D2447"/>
+  <path d="M48 64h46l52 120-18 34-22-36Z" fill="#8DE0CD"/>
+  <path d="M163 64h45l-66 137q-14 27-28 0l-10-23Z" fill="#FF947E"/>
+  <path d="m104 178 24 40 18-34-18-41Z" fill="#DA726E"/>
+</svg>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">ひとみの風景</title>
+  <desc id="desc">琥珀色の目の輪郭に、珊瑚色の太陽と濃紺の山並みを映したオリジナルの画像ビューアーアイコン。背景は透明です。</desc>
+  <defs>
+    <clipPath id="landscape-window">
+      <circle cx="128" cy="128" r="45" />
+    </clipPath>
+  </defs>
+
+  <!-- The eye is a single, broad silhouette so its meaning survives at 16 px. -->
+  <path fill="#202A3A" d="M16 128C43 81 82 49 128 49s85 32 112 79c-27 47-66 79-112 79S43 175 16 128Z" />
+  <path fill="#F4B544" d="M30 128c25-39 59-63 98-63s73 24 98 63c-25 39-59 63-98 63s-73-24-98-63Z" />
+
+  <!-- A circular viewing window replaces a literal pupil. -->
+  <circle cx="128" cy="128" r="59" fill="#202A3A" />
+  <circle cx="128" cy="128" r="45" fill="#FFF3D6" />
+  <g clip-path="url(#landscape-window)">
+    <circle cx="149" cy="109" r="11" fill="#EF7053" />
+    <path fill="#EF7053" d="m77 163 30-40 24 29 18-18 33 29v22H77Z" />
+    <path fill="#202A3A" d="m75 167 31-27 23 22 23-14 30 19v22H75Z" />
+  </g>
+</svg>
