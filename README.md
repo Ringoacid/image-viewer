@@ -118,8 +118,6 @@ dotnet run --project tests/ViewerChecks/ViewerChecks.csproj -c Release
 ./release.ps1 -BuildInstaller
 ```
 
-バージョン更新からGitHubへの公開までの手順は、[SKILL.md](SKILL.md)を参照してください。
-
 ## ライセンス
 
 MIT Licenseで提供しています。著作権表示は[LICENSE](LICENSE)に記載しています。使用ライブラリーの通知は[ImageViewer/ThirdPartyNotices.md](ImageViewer/ThirdPartyNotices.md)を参照してください。

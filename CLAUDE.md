@@ -18,7 +18,7 @@ pwsh -NoProfile -File ./release.ps1
 pwsh -NoProfile -File ./release.ps1 -BuildInstaller
 ```
 
-`release.ps1`はローカルで配布物を生成します。バージョン更新、コミット、プッシュ、GitHubリリースの作成は行いません。インストーラーは`dist/ImageViewer-win-x64/`を取り込むため、通常のReleaseビルドだけでは生成できません。詳しい手順は[SKILL.md](SKILL.md)を参照してください。
+`release.ps1`はローカルで配布物を生成します。バージョン更新、コミット、プッシュ、GitHubリリースの作成は行いません。インストーラーは`dist/ImageViewer-win-x64/`を取り込むため、通常のReleaseビルドだけでは生成できません。
 
 ## プロジェクト構成
 
