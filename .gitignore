@@ -370,3 +370,9 @@ tests/ViewerChecks/artifacts/
 # アイコン案のプレビュー画像と一括アーカイブ
 design/icon-proposals/**/*.png
 design/icon-proposals/*.zip
+
+# 高速化と他ビューアー比較の実験。生データのartifacts/と同じく手元だけに残します。
+benchmarks/
+reports/
+output/
+tmp/
