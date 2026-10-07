@@ -1,5 +1,6 @@
 using ImageViewer.Models;
 using SkiaSharp;
+using System.Buffers.Binary;
 using System.Collections;
 using System.IO;
 using System.Text;
@@ -73,11 +74,69 @@ public static class ViewerImageDecoder
         }
     }
 
-    private static DecodedViewerImage DecodeStatic(string path)
+    internal static DecodedViewerImage DecodeForPrefetch(string path)
     {
-        using var mat = OpenCvWpfHelper.LoadImage(path);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        return DecodeStatic(path, shareFile: true);
+    }
+
+    private static DecodedViewerImage DecodeStatic(string path, bool shareFile = false)
+    {
+        if (TryDecodeEightBitPng(path, shareFile, out var png))
+            return new DecodedViewerImage([png!], [TimeSpan.FromMilliseconds(100)]);
+
+        using var mat = shareFile ? OpenCvWpfHelper.LoadSharedImage(path) : OpenCvWpfHelper.LoadImage(path);
         if (mat.Empty()) throw new IOException($"「{Path.GetFileName(path)}」の画像形式を読み込めません。");
         return new DecodedViewerImage([OpenCvWpfHelper.ToBitmapSource(mat)], [TimeSpan.FromMilliseconds(100)]);
+    }
+
+    private static bool TryDecodeEightBitPng(string path, bool shareFile, out BitmapSource? image)
+    {
+        image = null;
+        FileShare access = shareFile ? FileShare.ReadWrite | FileShare.Delete : FileShare.Read;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, access);
+        Span<byte> header = stackalloc byte[26];
+        ReadOnlySpan<byte> pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        if (stream.Length < header.Length) return false;
+        stream.ReadExactly(header);
+        if (!header[..8].SequenceEqual(pngSignature)
+            || !header[12..16].SequenceEqual("IHDR"u8)
+            || header[24] != 8)
+            return false;
+
+        // パレット画像や16-bit PNGは既存の色・正規化処理を使います。
+        if (header[25] != 0 && header[25] != 2 && header[25] != 4 && header[25] != 6)
+            return false;
+        stream.Position = 0;
+        try
+        {
+            // OnLoad で全画素を読み込み、ファイルを閉じてからスレッド間で使います。
+            // 埋め込みプロファイルは従来の OpenCV と同じく適用しません。
+            // BitmapImage はデコーダー側に画素キャッシュを作らず、OnLoad の
+            // 独立した全画素キャッシュを1つだけ保持します。
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile;
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.StreamSource = stream;
+            bitmap.EndInit();
+            if (bitmap.PixelWidth != BinaryPrimitives.ReadUInt32BigEndian(header[16..20])
+                || bitmap.PixelHeight != BinaryPrimitives.ReadUInt32BigEndian(header[20..24])
+                || (bitmap.Format != PixelFormats.Gray8 && bitmap.Format != PixelFormats.Bgr24
+                    && bitmap.Format != PixelFormats.Bgra32))
+                return false;
+            // BitmapFrame 自体は凍結後もスレッド所有のデコーダーを参照します。
+            // BitmapImage なら表示側の変換・凍結処理にも使えます。
+            bitmap.Freeze();
+            image = bitmap;
+            return true;
+        }
+        catch (Exception ex) when (ex is FileFormatException or NotSupportedException
+            or System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+            // Windows のデコーダーが扱えない PNG は、従来経路で読み込みます。
+            return false;
+        }
     }
 
     private static AnimationMetadata ReadGifMetadata(Stream stream)

@@ -64,6 +64,17 @@ public static class OpenCvWpfHelper
         return mat;
     }
 
+    /// <summary>先読み中も元ファイルの変更・削除を妨げないよう、圧縮データを読んでからデコードします。</summary>
+    internal static Mat LoadSharedImage(string filePath)
+    {
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+        byte[] encoded = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(encoded);
+        stream.Dispose();
+        return Cv2.ImDecode(encoded, GetReadMode(filePath));
+    }
+
     /// <summary>
     /// OpenCVはUnchangedで読むとEXIFの回転情報を無視し、それ以外のモードではアルファチャンネルを読み込みません。
     /// そのため、アルファチャンネルを持たないJPEGだけを、回転を適用するモードで読みます。
@@ -91,58 +102,57 @@ public static class OpenCvWpfHelper
         if (mat.IsDisposed)
             throw new ObjectDisposedException(nameof(mat));
 
-        // 浮動小数点数(32F, 64F)や16ビットの画像を8ビットにスケール変換してコピー
-        using Mat tempMat = new Mat();
-        double scale = 1.0;
-        if (mat.Depth() == MatType.CV_16U) scale = 255.0 / 65535.0;
-        else if (mat.Depth() == MatType.CV_16S) scale = 255.0 / 32767.0;
-        else if (mat.Depth() == MatType.CV_32F || mat.Depth() == MatType.CV_64F) scale = 255.0;
-
-        mat.ConvertTo(tempMat, MatType.CV_8U, scale);
-
-        // チャンネル数をチェックし、必要に応じて変換
-        using Mat finalMat = new Mat();
-        int channels = tempMat.Channels();
-        if (channels == 1 || channels == 3 || channels == 4)
+        // 8-bit の通常画像はそのまま WPF にコピーできます。Mat を2枚複製せず、
+        // 深度やチャンネル数の変換が必要な場合だけ作業用 Mat を確保します。
+        Mat? normalized = null;
+        Mat? converted = null;
+        try
         {
-            tempMat.CopyTo(finalMat);
+            Mat pixels = mat;
+            if (mat.Depth() != MatType.CV_8U)
+            {
+                double scale = mat.Depth() switch
+                {
+                    var depth when depth == MatType.CV_16U => 255.0 / 65535.0,
+                    var depth when depth == MatType.CV_16S => 255.0 / 32767.0,
+                    var depth when depth == MatType.CV_32F || depth == MatType.CV_64F => 255.0,
+                    _ => 1.0,
+                };
+                normalized = new Mat();
+                mat.ConvertTo(normalized, MatType.CV_8U, scale);
+                pixels = normalized;
+            }
+
+            int channels = pixels.Channels();
+            if (channels != 1 && channels != 3 && channels != 4)
+            {
+                using var singleChannel = new Mat();
+                Cv2.ExtractChannel(pixels, singleChannel, 0);
+                converted = new Mat();
+                Cv2.CvtColor(singleChannel, converted, ColorConversionCodes.GRAY2BGR);
+                pixels = converted;
+                channels = 3;
+            }
+
+            PixelFormat pixelFormat = channels switch
+            {
+                1 => PixelFormats.Gray8,
+                3 => PixelFormats.Bgr24,
+                4 => PixelFormats.Bgra32,
+                _ => throw new NotSupportedException($"サポートされていないチャンネル数です: {channels}"),
+            };
+            int stride = checked((int)pixels.Step());
+            // ROI の最終行には親 Mat の行末までの領域がない場合があります。
+            int bufferSize = checked(stride * (pixels.Height - 1) + pixels.Width * channels);
+            var bitmapSource = BitmapSource.Create(pixels.Width, pixels.Height, 96, 96,
+                pixelFormat, null, pixels.Data, bufferSize, stride);
+            bitmapSource.Freeze();
+            return bitmapSource;
         }
-        else
+        finally
         {
-            // サポートされていない特殊なチャンネル数 (e.g. 2 channels) の場合は
-            // チャンネル0を抽出してからGRAY2BGRに変換する
-            using Mat singleChannel = new Mat();
-            Cv2.ExtractChannel(tempMat, singleChannel, 0);
-            Cv2.CvtColor(singleChannel, finalMat, ColorConversionCodes.GRAY2BGR);
+            converted?.Dispose();
+            normalized?.Dispose();
         }
-
-        // WPFのピクセルフォーマットにマッピング
-        PixelFormat pixelFormat;
-        channels = finalMat.Channels();
-        if (channels == 1)
-            pixelFormat = PixelFormats.Gray8;
-        else if (channels == 3)
-            pixelFormat = PixelFormats.Bgr24;
-        else if (channels == 4)
-            pixelFormat = PixelFormats.Bgra32;
-        else
-            throw new NotSupportedException($"サポートされていないチャンネル数です: {channels}");
-
-        int stride = (int)finalMat.Step();
-
-        // BitmapSource.Createを使用してピクセルデータをコピーしてBitmapSourceを生成
-        var bitmapSource = BitmapSource.Create(
-            finalMat.Width,
-            finalMat.Height,
-            96, // DPI X
-            96, // DPI Y
-            pixelFormat,
-            null, // パレット
-            finalMat.Data,
-            stride * finalMat.Height,
-            stride
-        );
-        bitmapSource.Freeze();
-        return bitmapSource;
     }
 }

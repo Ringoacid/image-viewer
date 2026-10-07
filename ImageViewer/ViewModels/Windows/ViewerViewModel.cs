@@ -17,6 +17,7 @@ public partial class ViewerViewModel : ObservableObject
 {
     private readonly ViewerSettingsStore settingsStore;
     private readonly ViewerSettings settings;
+    private readonly StaticImagePrefetch imagePrefetch;
     private string[] imagePaths = [];
     private int currentIndex = -1;
     private bool isClosed;
@@ -133,8 +134,11 @@ public partial class ViewerViewModel : ObservableObject
         }
     }
 
-    public ViewerViewModel(ViewerSettingsStore? store = null)
+    public ViewerViewModel(ViewerSettingsStore? store = null) : this(store, new StaticImagePrefetch()) { }
+
+    internal ViewerViewModel(ViewerSettingsStore? store, StaticImagePrefetch prefetch)
     {
+        imagePrefetch = prefetch;
         settingsStore = store ?? new ViewerSettingsStore();
         try { settings = settingsStore.Load(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -230,6 +234,7 @@ public partial class ViewerViewModel : ObservableObject
     {
         if (IsBusy || isClosed) return;
         IsBusy = true;
+        imagePrefetch.Clear();
         try
         {
             string fullPath = Path.GetFullPath(path);
@@ -294,8 +299,8 @@ public partial class ViewerViewModel : ObservableObject
         finally { IsBusy = false; }
     }
 
-    private static Task<DecodedViewerImage> DecodeAsync(string path, bool decodeAnimation)
-        => Task.Run(() => ViewerImageDecoder.Decode(path, decodeAnimation));
+    private Task<DecodedViewerImage> DecodeAsync(string path, bool decodeAnimation)
+        => imagePrefetch.LoadAsync(path, decodeAnimation);
 
     private void SetCurrentImage(int index, DecodedViewerImage image, bool decodeAnimation)
     {
@@ -330,6 +335,15 @@ public partial class ViewerViewModel : ObservableObject
         SaveSettings();
         RefreshAnimationProperties();
         StartPlayback();
+        ScheduleNextImage();
+    }
+
+    private void ScheduleNextImage()
+    {
+        // GIF/WebP の再生・再読み込みには先読みを持ち込まず、次の静止画だけを保持します。
+        imagePrefetch.Schedule(!isClosed && imagePaths.Length > 1 && CurrentImagePath is not null
+            && !IsAnimationFormat(CurrentImagePath) && decodedImage?.IsAnimated == false
+            ? imagePaths[(currentIndex + 1) % imagePaths.Length] : null);
     }
 
     private bool CanControlAnimation() => HasAnimation && !isClosed;
@@ -554,6 +568,7 @@ public partial class ViewerViewModel : ObservableObject
     public void Close()
     {
         isClosed = true;
+        imagePrefetch.Dispose();
         PausePlayback();
         InvalidateFrameRequests();
         playbackTimer.Tick -= PlaybackTimer_Tick;

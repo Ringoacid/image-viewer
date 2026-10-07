@@ -33,13 +33,23 @@ internal static class Program
                     foreach (var test in ThemeChecks.Cases())
                         await CheckAsync(test.Name, _ => test.Run());
                 }
+                else if (args.SequenceEqual(new[] { "--decoder" }))
+                {
+                    foreach (var test in DecoderChecks.Cases())
+                        await CheckAsync(test.Name, _ => test.Run());
+                }
+                else if (args.SequenceEqual(new[] { "--prefetch" }))
+                {
+                    foreach (var test in PrefetchChecks.Cases())
+                        await CheckAsync(test.Name, _ => test.Run());
+                }
                 else if (args.Length == 0)
                 {
                     await RunChecksAsync();
                 }
                 else
                 {
-                    throw new ArgumentException("Usage: ViewerChecks [--settings-lifecycle | --themes]");
+                    throw new ArgumentException("Usage: ViewerChecks [--settings-lifecycle | --themes | --decoder | --prefetch]");
                 }
                 Console.WriteLine($"{checks - failures}/{checks} checks passed.");
                 exitCode = failures == 0 ? 0 : 1;
@@ -59,6 +69,14 @@ internal static class Program
 
     private static async Task RunChecksAsync()
     {
+        foreach (var test in DecoderChecks.Cases())
+        {
+            await CheckAsync(test.Name, _ => test.Run());
+        }
+        foreach (var test in PrefetchChecks.Cases())
+        {
+            await CheckAsync(test.Name, _ => test.Run());
+        }
         foreach (var test in AssociationChecks.Cases())
         {
             await CheckAsync(test.Name, _ =>
@@ -128,6 +146,8 @@ internal static class Program
 
             using var decoded = ViewerImageDecoder.Decode(path);
             AssertRotatedClockwise(decoded.Frames[0], "file path");
+            using var prefetched = ViewerImageDecoder.DecodeForPrefetch(path);
+            AssertRotatedClockwise(prefetched.Frames[0], "shared snapshot prefetch");
             // 日本語パスでショートパスを使えない環境では、バイト列からのデコードに切り替わります。
             using var fallback = Cv2.ImDecode(bytes, OpenCvWpfHelper.GetReadMode(path));
             AssertRotatedClockwise(OpenCvWpfHelper.ToBitmapSource(fallback), "byte fallback");
@@ -366,13 +386,13 @@ internal static class Program
         {
             fixture = new TestFixture(includeCorrupt);
             await run(fixture).WaitAsync(TimeSpan.FromSeconds(30));
-            fixture.Cleanup();
+            await fixture.CleanupAsync();
             Console.WriteLine($"PASS {name}");
         }
         catch (Exception ex)
         {
             failures++;
-            Console.Error.WriteLine($"FAIL {name}: {ex.Message}");
+            Console.Error.WriteLine($"FAIL {name}: {ex}");
             if (fixture is not null) Console.Error.WriteLine($"  Artifacts: {fixture.RootDirectory}");
         }
     }
@@ -427,12 +447,26 @@ internal static class Program
 
         public ViewerSettingsStore CreateStore() => new(Path.Combine(RootDirectory, "settings", "settings.json"));
 
-        public void Cleanup()
+        public async Task CleanupAsync()
         {
             string absoluteRoot = Path.GetFullPath(RootDirectory);
             Assert(absoluteRoot.StartsWith(artifactsDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
                 "The fixture must remain inside the artifacts directory.");
-            Directory.Delete(absoluteRoot, recursive: true);
+            // Close は終了中の先読みデコードを UI 上で待ちません。ネイティブの
+            // ファイル読み取りが終わるまで、共有違反だけを期限付きで待ちます。
+            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+            while (true)
+            {
+                try
+                {
+                    Directory.Delete(absoluteRoot, recursive: true);
+                    return;
+                }
+                catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33 && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(50);
+                }
+            }
         }
 
         private static void WriteImage(Mat image, string extension, string path)
