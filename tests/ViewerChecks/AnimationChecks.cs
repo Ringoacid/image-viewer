@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -516,8 +517,30 @@ internal static class AnimationChecks
                 Near(viewport.ActualHeight, content.ActualHeight, "fullscreen playback overlay does not shrink the viewport");
                 await WaitAsync(() => !window.IsFullScreenPlaybackControlsVisible, "fullscreen playback overlay did not hide after inactivity");
                 Check(!bar.IsVisible, "inactive fullscreen hides the playback bar");
+                // カーソルの下の要素が変わると、WPF はマウスを動かさなくても MouseMove を発生させます。
+                // これでバーを再表示すると、止まったカーソルの下でバーが表示と非表示を繰り返します。
+                window.RaiseEvent(new MouseEventArgs(InputManager.Current.PrimaryMouseDevice, Environment.TickCount)
+                {
+                    RoutedEvent = Mouse.MouseMoveEvent,
+                });
+                Check(!window.IsFullScreenPlaybackControlsVisible, "a mouse move event without pointer movement keeps the bar hidden");
                 RaiseKey(window, Key.Tab, requireHandled: false);
                 Check(window.IsFullScreenPlaybackControlsVisible, "Tab reveals hidden fullscreen controls");
+
+                // マウスでクリックしたボタンにフォーカスが残っても、操作が止まればバーを隠します。
+                var playButton = (ButtonBase)window.FindName("AnimationPlayPauseButton");
+                window.RaiseEvent(new MouseButtonEventArgs(InputManager.Current.PrimaryMouseDevice, Environment.TickCount, MouseButton.Left)
+                {
+                    RoutedEvent = Mouse.PreviewMouseDownEvent,
+                });
+                Check(playButton.Focus() && bar.IsKeyboardFocusWithin, "a clicked playback button receives keyboard focus");
+                await WaitAsync(() => !window.IsFullScreenPlaybackControlsVisible,
+                    "a playback button focused by a mouse click kept the bar visible");
+                // キーボードでバーへ移った場合は、操作中として表示を続けます。
+                RaiseKey(window, Key.Tab, requireHandled: false);
+                Check(playButton.Focus() && window.IsFullScreenPlaybackControlsVisible, "keyboard navigation reveals the bar with focus inside it");
+                await Task.Delay(TimeSpan.FromSeconds(2.6));
+                Check(window.IsFullScreenPlaybackControlsVisible, "keyboard focus inside the bar keeps it visible");
                 RaiseKey(window, Key.Escape);
                 await LayoutAsync(window);
                 Check(!window.IsFullScreen && bar.IsVisible, "fullscreen exit restores the windowed playback bar");

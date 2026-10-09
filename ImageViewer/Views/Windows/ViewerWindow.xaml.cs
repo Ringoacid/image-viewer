@@ -21,6 +21,10 @@ public partial class ViewerWindow : Window
     private double windowedMinWidth, windowedMinHeight;
     private Cursor? windowedCursor;
     private bool isSyncingTextSelection;
+    // 最後に操作として扱ったポインターの画面上の位置と、再生バーを隠さない理由になる直近の操作。
+    private Point? lastPointerPosition;
+    private bool pointerMovedOverControls;
+    private bool keyboardIsLastInput;
 
     private static readonly DependencyPropertyKey IsFullScreenPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(IsFullScreen), typeof(bool), typeof(ViewerWindow), new PropertyMetadata(false));
@@ -43,13 +47,19 @@ public partial class ViewerWindow : Window
         AddHandler(Mouse.MouseMoveEvent, new MouseEventHandler(Window_MouseMove), handledEventsToo: true);
         AddHandler(Mouse.MouseUpEvent, new MouseButtonEventHandler((_, _) => RestartCursorTimer()), handledEventsToo: true);
         AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => RestartCursorTimer()), handledEventsToo: true);
+        AddHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => keyboardIsLastInput = false), handledEventsToo: true);
         cursorTimer.Tick += (_, _) =>
         {
             if (!IsFullScreen) cursorTimer.Stop();
             else if (Mouse.RightButton == MouseButtonState.Released && Mouse.LeftButton == MouseButtonState.Released)
             {
-                if (ViewModel.HasAnimation && (AnimationControlsBar.IsMouseOver || AnimationControlsBar.IsKeyboardFocusWithin)) return;
+                // 利用者がポインターを再生バーまで動かしたときと、キーボードでバーへ移ったときは表示を続けます。
+                // バーが止まったカーソルの下に現れた場合や、ボタンをクリックしてフォーカスが残った場合は隠します。
+                if (ViewModel.HasAnimation
+                    && ((pointerMovedOverControls && AnimationControlsBar.IsMouseOver)
+                        || (keyboardIsLastInput && AnimationControlsBar.IsKeyboardFocusWithin))) return;
                 cursorTimer.Stop();
+                pointerMovedOverControls = false;
                 SetValue(IsFullScreenPlaybackControlsVisiblePropertyKey, false);
                 SetCurrentValue(CursorProperty, Cursors.None);
             }
@@ -68,6 +78,7 @@ public partial class ViewerWindow : Window
     }
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        keyboardIsLastInput = true;
         // 全画面でバーが隠れていても、Tab で再生コントロールへ移れます。
         if (IsFullScreen && ViewModel.HasAnimation) RestartCursorTimer();
         // 画像の上で選択した文字は、Ctrl＋C でコピーし、Ctrl＋A ですべて選択します。
@@ -210,6 +221,9 @@ public partial class ViewerWindow : Window
             Topmost = IsActive || windowedTopmost;
             FullScreenMonitor.Apply(this, monitorBounds);
             ImageViewer.Focus();
+            // 全画面へ切り替えたときのカーソルの位置を基準にし、切り替えによる見かけの移動では表示を延ばしません。
+            lastPointerPosition = PointToScreen(Mouse.GetPosition(this));
+            pointerMovedOverControls = false;
             RestartCursorTimer();
         }
         catch (Win32Exception ex)
@@ -298,7 +312,16 @@ public partial class ViewerWindow : Window
     }
 
     private void Window_MouseMove(object sender, MouseEventArgs e)
-        => RestartCursorTimer();
+    {
+        // 再生バーの表示・非表示などでカーソルの下の要素が変わると、WPF はマウスを動かしていなくても
+        // MouseMove を発生させます。これを操作と扱うと、止まったカーソルの下でバーが表示と非表示を繰り返すため、
+        // 画面上の位置が変わったときだけ操作として扱います。
+        var position = PointToScreen(e.GetPosition(this));
+        if (position == lastPointerPosition) return;
+        lastPointerPosition = position;
+        pointerMovedOverControls = AnimationControlsBar.IsMouseOver;
+        RestartCursorTimer();
+    }
 
     private void RestartCursorTimer()
     {
