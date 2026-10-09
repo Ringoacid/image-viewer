@@ -10,6 +10,8 @@
     Unloaded="ViewerImage_Unloaded"
     SizeChanged="ViewerImage_SizeChanged"
     PreviewMouseWheel="ViewerImage_PreviewMouseWheel"
+    PreviewMouseLeftButtonDown="ViewerImage_PreviewMouseLeftButtonDown"
+    PreviewMouseLeftButtonUp="ViewerImage_PreviewMouseLeftButtonUp"
     PreviewMouseRightButtonDown="ViewerImage_PreviewMouseRightButtonDown"
     PreviewMouseRightButtonUp="ViewerImage_PreviewMouseRightButtonUp"
     PreviewMouseMove="ViewerImage_PreviewMouseMove"
@@ -39,6 +41,7 @@
             </DrawingBrush.Drawing>
         </DrawingBrush>
     </UserControl.Resources>
+    <Grid>
     <ScrollViewer
         x:Name="scrollViewer"
         Background="Transparent"
@@ -47,6 +50,7 @@
         HorizontalScrollBarVisibility="Auto"
         VerticalScrollBarVisibility="Auto">
         <Grid
+            x:Name="contentGrid"
             Background="Transparent"
             MinWidth="{Binding ViewportWidth, ElementName=scrollViewer}"
             MinHeight="{Binding ViewportHeight, ElementName=scrollViewer}">
@@ -67,6 +71,43 @@
                     RenderOptions.BitmapScalingMode="HighQuality"
                     AutomationProperties.Name="表示中の画像" />
             </Border>
+            <!--
+                文字認識で見つけた行の枠と、選択した文字の範囲。
+                画像のピクセル座標で描き、画像と同じ位置・大きさに拡大・縮小します。
+            -->
+            <Viewbox
+                x:Name="textOverlayBox"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Width="{Binding Width, ElementName=image}"
+                Height="{Binding Height, ElementName=image}"
+                Stretch="Fill"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+                <Grid x:Name="textLayer">
+                    <Canvas x:Name="textOverlay" />
+                    <Canvas x:Name="selectionOverlay" />
+                </Grid>
+            </Viewbox>
         </Grid>
     </ScrollViewer>
+    <!-- 選択した文字の近くに表示するコピーボタン。スクロールしても選択範囲に付いていきます。 -->
+    <Canvas x:Name="selectionChrome" ClipToBounds="True">
+        <Button
+            x:Name="copySelectionButton"
+            Style="{DynamicResource AccentButton}"
+            Visibility="Collapsed"
+            Focusable="False"
+            Padding="10,4"
+            MinHeight="30"
+            Click="CopySelectionButton_Click"
+            ToolTip="選択した文字をコピー（Ctrl＋C）"
+            AutomationProperties.Name="選択した文字をコピー">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE8C8;" FontFamily="{DynamicResource IconFont}" VerticalAlignment="Center" />
+                <TextBlock Text="コピー" Margin="6,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+        </Button>
+    </Canvas>
+    </Grid>
 </UserControl>

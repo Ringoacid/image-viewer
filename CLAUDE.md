@@ -44,6 +44,18 @@ OpenCVは`ImreadModes.Unchanged`で読むとEXIFの向きを無視し、それ�
 
 ビューアの設定は`%LOCALAPPDATA%/ImageViewer/settings.json`に保存します。検証では一時フォルダーの設定ファイルを使い、通常のユーザー設定へ書き込まないでください。
 
+## 文字認識（OCR）
+
+ONNX RuntimeとDirectMLのネイティブDLL、PP-OCRv6 smallのモデルは配布物に含めず、利用者がダウンロードを選んだときだけ`Helpers/Ocr/OcrPackage.cs`で取得します。プロジェクトが参照するのは`Microsoft.ML.OnnxRuntime.Managed`だけです。`release.ps1`は、配布物に`onnxruntime*.dll`か`DirectML.dll`が入っていると中止します。
+
+マネージド側のバージョンは、取得するネイティブDLLと同じ1.24.4に固定しています。DirectML版のネイティブDLLは1.24.4が最新です。構成を変えるときは、`OcrPackage.VersionName`、URL、取り出した後のファイルのSHA-256とサイズをまとめて更新してください。
+
+System32にも古い`DirectML.dll`があります。`OcrNativeLibrary`は、ONNX RuntimeのAPIを使う前に、取得した`DirectML.dll`と`onnxruntime.dll`をフルパスで読み込みます。
+
+前処理と後処理は、比較実験で使ったRapidOCR 3.9.2とPaddleOCR 3.7の既定値に合わせています。変更したときは、`artifacts/ocr-benchmark/`（Git管理外）の画像とPythonの結果で一致を確認してください。ただし行の並び順だけは意図的に変えています。縦書きが多い画像では、右の列から並べます（`PaddleOcrEngine.OrderVerticalLines`）。そのため`vertical_*`の5枚は、行の内容が同じでも順番が異なります。
+
+画像の上での文字選択は、CTCで各文字が続いた時刻の中央を文字の位置として使います（`OcrTextLine.GlyphCenters`）。座標と文字列の位置の対応は`OcrTextLayout`にまとめています。ViewerChecksはネットワークに出ず、文字認識のファイルは設定ファイルと同じフォルダーの`ocr`に置きます。
+
 ## Windowsの画像関連付け
 
 「プログラムから開く」の候補登録と、既定のアプリの変更は別の処理です。新しい関連付け保護が有効なWindowsでは、UserChoiceのハッシュ登録だけでは変更できず、Windows設定画面の自動操作を使います。

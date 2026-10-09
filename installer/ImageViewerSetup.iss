@@ -38,6 +38,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#BuildOutput}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[UninstallDelete]
+; 文字認識を使った場合にダウンロードしたファイル（約67MB）です。設定ファイルは残します。
+Type: filesandordirs; Name: "{localappdata}\ImageViewer\ocr"
+
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\ImageViewer.exe"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\ImageViewer.exe"; Tasks: desktopicon

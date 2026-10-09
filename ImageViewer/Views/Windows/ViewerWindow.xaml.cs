@@ -20,6 +20,7 @@ public partial class ViewerWindow : Window
     private bool windowedTopmost;
     private double windowedMinWidth, windowedMinHeight;
     private Cursor? windowedCursor;
+    private bool isSyncingTextSelection;
 
     private static readonly DependencyPropertyKey IsFullScreenPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(IsFullScreen), typeof(bool), typeof(ViewerWindow), new PropertyMetadata(false));
@@ -37,6 +38,7 @@ public partial class ViewerWindow : Window
         DataContext = ViewModel;
         InitializeComponent();
         _ = new ViewerThemeController(this, ViewModel);
+        ImageViewer.TextSelectionChanged += ImageViewer_TextSelectionChanged;
         // パン操作で処理済みになったマウスイベントも受け取ります。
         AddHandler(Mouse.MouseMoveEvent, new MouseEventHandler(Window_MouseMove), handledEventsToo: true);
         AddHandler(Mouse.MouseUpEvent, new MouseButtonEventHandler((_, _) => RestartCursorTimer()), handledEventsToo: true);
@@ -68,6 +70,22 @@ public partial class ViewerWindow : Window
     {
         // 全画面でバーが隠れていても、Tab で再生コントロールへ移れます。
         if (IsFullScreen && ViewModel.HasAnimation) RestartCursorTimer();
+        // 画像の上で選択した文字は、Ctrl＋C でコピーし、Ctrl＋A ですべて選択します。
+        if (Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBoxBase)
+        {
+            if (e.Key == Key.C && ImageViewer.HasTextSelection)
+            {
+                ViewModel.CopyTextCommand.Execute(ImageViewer.SelectedText);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.A && ImageViewer.HasTextRegions)
+            {
+                ImageViewer.SelectAllText();
+                e.Handled = true;
+                return;
+            }
+        }
         if (e.Key == Key.OemPlus && Keyboard.Modifiers == ModifierKeys.Shift && ViewModel.HasImage)
         {
             ImageViewer.ZoomIn();
@@ -87,6 +105,21 @@ public partial class ViewerWindow : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.Escape && ImageViewer.HasTextSelection && Keyboard.FocusedElement is not TextBoxBase)
+        {
+            ImageViewer.ClearTextSelection();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && ViewModel.IsOcrPanelOpen)
+        {
+            ViewModel.CloseOcrPanelCommand.Execute(null);
+            ImageViewer.Focus();
+            e.Handled = true;
+            return;
+        }
+        // 認識した文字の欄では、矢印キーや Home などを文字の選択に使います。
+        if (Keyboard.FocusedElement is TextBoxBase) return;
         if (ViewModel.HasAnimation)
         {
             // ボタン上の Space は、フォーカス中のボタンを実行する標準操作を優先します。
@@ -134,6 +167,11 @@ public partial class ViewerWindow : Window
             case Key.F: ImageViewer.FitToWindow(); break;
             case Key.D1:
             case Key.NumPad1: ImageViewer.ActualSize(); break;
+            case Key.T:
+                if (e.IsRepeat) break;
+                if (ViewModel.IsOcrPanelOpen) ViewModel.CloseOcrPanelCommand.Execute(null);
+                else if (ViewModel.RecognizeTextCommand.CanExecute(null)) ViewModel.RecognizeTextCommand.Execute(null);
+                break;
             default: return;
         }
         e.Handled = true;
@@ -204,12 +242,59 @@ public partial class ViewerWindow : Window
 
     private void Viewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        // 画像の上に重ねた移動ボタンの連続クリックでは、全画面を切り替えません。
-        if (e.ClickCount == 2 && ViewModel.HasImage && !IsInsideButton(e.OriginalSource))
+        // 画像の上に重ねた移動ボタンと、選択できる文字の上での連続クリックでは、全画面を切り替えません。
+        if (e.ClickCount == 2 && ViewModel.HasImage && !IsInsideButton(e.OriginalSource)
+            && !ImageViewer.HitTestText(e.GetPosition(ImageViewer)))
         {
             ToggleFullScreen();
             e.Handled = true;
         }
+    }
+
+    private void ImageViewer_TextSelectionChanged(object? sender, EventArgs e)
+    {
+        // ドラッグ中は欄を更新せず、選択が決まってから一度だけ反映します。
+        if (isSyncingTextSelection || ImageViewer.IsSelectingText) return;
+        isSyncingTextSelection = true;
+        try
+        {
+            var range = ImageViewer.SelectedTextRange;
+            bool valid = range is { } selected && selected.Start + selected.Length <= RecognizedTextBox.Text.Length;
+            ShowSelectionInRecognizedTextBox(valid ? range!.Value.Start : RecognizedTextBox.SelectionStart,
+                valid ? range!.Value.Length : 0);
+        }
+        finally { isSyncingTextSelection = false; }
+    }
+
+    /// <summary>
+    /// 欄の選択範囲を変えます。WPF はフォーカスのない欄で変えた選択範囲を描かないため、
+    /// 欄にフォーカスを移して選択し、描画が終わってから元の要素へフォーカスを戻します。
+    /// </summary>
+    private void ShowSelectionInRecognizedTextBox(int start, int length)
+    {
+        var previous = Keyboard.FocusedElement;
+        bool moved = RecognizedTextBox.IsVisible && !RecognizedTextBox.IsKeyboardFocusWithin && RecognizedTextBox.Focus();
+        RecognizedTextBox.Select(start, length);
+        // 長い結果でも、選択した位置が欄に見えるようにします。
+        int lineIndex = RecognizedTextBox.GetLineIndexFromCharacterIndex(start);
+        if (length > 0 && lineIndex >= 0) RecognizedTextBox.ScrollToLine(lineIndex);
+        if (!moved) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            // その間に利用者がフォーカスを移した場合は、そのままにします。
+            if (!RecognizedTextBox.IsKeyboardFocused) return;
+            if (previous is not null && !ReferenceEquals(previous, RecognizedTextBox)) previous.Focus();
+            else ImageViewer.Focus();
+        }, DispatcherPriority.Background);
+    }
+
+    private void RecognizedTextBox_SelectionChanged(object sender, RoutedEventArgs e)
+    {
+        // 利用者が欄の中で選択したときだけ、画像の上にも反映します。
+        if (isSyncingTextSelection || !RecognizedTextBox.IsKeyboardFocusWithin) return;
+        isSyncingTextSelection = true;
+        try { ImageViewer.SelectTextRange(RecognizedTextBox.SelectionStart, RecognizedTextBox.SelectionLength); }
+        finally { isSyncingTextSelection = false; }
     }
 
     private void Window_MouseMove(object sender, MouseEventArgs e)

@@ -141,6 +141,8 @@
                     <Button Style="{StaticResource TextIconButton}" Content="1:1" Click="ActualSize_Click" IsEnabled="{Binding HasImage}"
                             ToolTip="実際のサイズ（1）" AutomationProperties.Name="実際のサイズ" />
                     <Rectangle Style="{StaticResource ToolbarSeparator}" />
+                    <Button x:Name="RecognizeTextButton" Style="{StaticResource IconButton}" Content="&#xE8C1;" Command="{Binding RecognizeTextCommand}"
+                            ToolTip="画像の文字を認識してコピー（T）" AutomationProperties.Name="文字認識" />
                     <Button Style="{StaticResource IconButton}" Content="&#xE740;" Click="FullScreen_Click" IsEnabled="{Binding HasImage}"
                             ToolTip="画像だけを全画面で表示（F11 / ダブルクリック）。Escで戻る" AutomationProperties.Name="全画面" />
                     <Button Style="{StaticResource IconButton}" Content="&#xE713;" Click="Settings_Click"
@@ -149,7 +151,12 @@
             </Grid>
         </Border>
 
-        <Grid x:Name="ImageViewport" Grid.Row="1" PreviewMouseLeftButtonDown="Viewport_MouseLeftButtonDown">
+        <Grid x:Name="ViewerBody" Grid.Row="1">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid x:Name="ImageViewport" PreviewMouseLeftButtonDown="Viewport_MouseLeftButtonDown">
             <Grid.Style>
                 <Style TargetType="Grid">
                     <Setter Property="Background" Value="{DynamicResource CanvasBrush}" />
@@ -161,7 +168,8 @@
                 </Style>
             </Grid.Style>
             <controls:ViewerImage x:Name="ImageViewer" ImageSource="{Binding CurrentImage}" PreserveViewportOnFrameChange="{Binding PreserveViewportOnFrameChange}"
-                                  IsFullScreen="{Binding IsFullScreen, ElementName=ViewerRoot}" />
+                                  IsFullScreen="{Binding IsFullScreen, ElementName=ViewerRoot}" TextRegions="{Binding OcrResult.Lines}"
+                                  CopyTextCommand="{Binding CopyTextCommand}" />
 
             <Button x:Name="PreviousImageOverlayButton" Style="{StaticResource EdgeNavigationButton}" HorizontalAlignment="Left"
                     Content="&#xE76B;" Command="{Binding PreviousImageCommand}" ToolTip="前の画像（←）" AutomationProperties.Name="前の画像" />
@@ -275,6 +283,115 @@
                     </StackPanel>
                 </Border>
             </Grid>
+        </Grid>
+
+        <!-- 文字認識のパネル。未インストールのときは追加ファイルを案内し、認識した文字を選択・コピーできます。 -->
+        <Border x:Name="OcrPanel" Grid.Column="1" Width="340" Background="{DynamicResource ChromeBrush}"
+                BorderBrush="{DynamicResource ChromeBorderBrush}" BorderThickness="1,0,0,0" Padding="16,12,16,16">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="{Binding IsOcrPanelOpen, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid>
+                    <TextBlock Text="文字認識" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryText}" />
+                    <Button x:Name="CloseOcrPanelButton" Style="{StaticResource IconButton}" Content="&#xE711;" FontSize="12" HorizontalAlignment="Right"
+                            Command="{Binding CloseOcrPanelCommand}" ToolTip="閉じる（Esc）" AutomationProperties.Name="文字認識を閉じる" />
+                </Grid>
+
+                <!-- 未インストール：ダウンロードは、このボタンを押したときだけ行います。 -->
+                <StackPanel x:Name="OcrDownloadPrompt" Grid.Row="1" Margin="0,12,0,0"
+                            Visibility="{Binding Ocr.IsNotInstalled, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource PrimaryText}">
+                        <Run Text="画像の文字を読み取るには、追加のファイルを一度だけダウンロードします（" /><Run Text="{Binding Ocr.DownloadSizeText, Mode=OneWay}" /><Run Text="）。" />
+                    </TextBlock>
+                    <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SecondaryText}"
+                               Text="ONNX Runtime と DirectML を NuGet.org から、文字認識モデル PP-OCRv6 small を ModelScope から取得します。設定画面からいつでも削除できます。" />
+                    <Button x:Name="OcrDownloadButton" Margin="0,16,0,0" HorizontalAlignment="Left"
+                            Command="{Binding DownloadOcrCommand}" AutomationProperties.Name="文字認識のファイルをダウンロードする">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Ocr.IsDownloading}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource IconLabel}" Text="&#xE896;" />
+                            <TextBlock Text="ダウンロードして認識" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Margin="0,16,0,0" Visibility="{Binding Ocr.IsDownloading, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <ProgressBar Height="4" Minimum="0" Maximum="1" Value="{Binding Ocr.DownloadProgress, Mode=OneWay}"
+                                     AutomationProperties.Name="ダウンロードの進み具合" />
+                        <Grid Margin="0,8,0,0">
+                            <TextBlock Text="{Binding Ocr.DownloadProgressText}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
+                            <Button Style="{StaticResource SecondaryButton}" Content="中止" HorizontalAlignment="Right"
+                                    Command="{Binding Ocr.CancelDownloadCommand}" AutomationProperties.Name="ダウンロードを中止する" />
+                        </Grid>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Ocr.StatusMessage}" Margin="0,12,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SecondaryText}" />
+                </StackPanel>
+
+                <!-- インストール済み：認識結果を選択できるテキストとして表示します。 -->
+                <Grid Grid.Row="1" Margin="0,12,0,0" Visibility="{Binding Ocr.IsInstalled, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="OcrMessageText" Text="{Binding OcrMessage}" TextWrapping="Wrap" FontSize="13" Margin="0,0,0,8"
+                               Foreground="{DynamicResource SecondaryText}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding OcrMessage}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <!-- 画像の上の選択と、この欄の選択を連動させます。フォーカスがなくても選択範囲を表示します。 -->
+                    <TextBox x:Name="RecognizedTextBox" Grid.Row="1" Text="{Binding RecognizedText, Mode=OneWay}" IsReadOnly="True"
+                             IsInactiveSelectionHighlightEnabled="True" SelectionChanged="RecognizedTextBox_SelectionChanged"
+                             TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontSize="14"
+                             AutomationProperties.Name="認識した文字"
+                             Visibility="{Binding HasOcrResult, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                    <Grid Grid.Row="2" Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding OcrSummary}" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"
+                                   Foreground="{DynamicResource TertiaryText}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button Style="{StaticResource IconButton}" Content="&#xE72C;" Command="{Binding RecognizeTextCommand}"
+                                    ToolTip="もう一度認識" AutomationProperties.Name="もう一度認識" />
+                            <Button x:Name="CopyRecognizedTextButton" Style="{StaticResource SecondaryButton}" Margin="4,0,0,0"
+                                    Command="{Binding CopyRecognizedTextCommand}" AutomationProperties.Name="認識した文字をすべてコピー">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource IconLabel}" Text="&#xE8C8;" />
+                                    <TextBlock Text="すべてコピー" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Border>
         </Grid>
 
         <!-- アニメーションの再生バー。全画面では画像の上に重ねて表示します。 -->

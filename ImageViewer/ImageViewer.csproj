@@ -19,6 +19,12 @@
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <!--
+      文字認識のマネージド側だけを参照し、ネイティブの onnxruntime.dll と DirectML.dll は配布物に含めません。
+      利用者が文字認識を有効にしたときに、同じバージョンのネイティブ DLL を取得します（Helpers\Ocr\OcrPackage.cs）。
+      DirectML 版のネイティブ DLL は 1.24.4 が最新のため、マネージド側も 1.24.4 に固定します。
+    -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.24.4" />
     <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260330" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260302" />
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
@@ -44,6 +50,10 @@
 	    <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
 	  </None>
 	  <None Update="ThirdPartyLicenses\MPL-2.0.txt">
+	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+	    <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+	  </None>
+	  <None Update="ThirdPartyLicenses\OnnxRuntime-LICENSE.txt">
 	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 	    <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
 	  </None>

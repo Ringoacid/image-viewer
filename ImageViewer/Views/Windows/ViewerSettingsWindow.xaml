@@ -71,6 +71,85 @@
                                Style="{StaticResource Description}" Margin="32,8,0,0" />
                 </StackPanel>
             </Border>
+            <Border x:Name="OcrSettingsCard" Style="{StaticResource Card}">
+                <StackPanel DataContext="{Binding Ocr}">
+                    <TextBlock Text="文字認識（OCR）" Style="{StaticResource SectionHeader}" />
+                    <TextBlock Style="{StaticResource Description}">
+                        <Run Text="画像の文字を読み取り、選択・コピーできます。使うには追加のファイル（ダウンロード" /><Run Text="{Binding DownloadSizeText, Mode=OneWay}" /><Run Text="、保存後" /><Run Text="{Binding InstalledSizeText, Mode=OneWay}" /><Run Text="）が必要です。ダウンロードしない限り、文字認識のための通信は行いません。" />
+                    </TextBlock>
+                    <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="OcrSummaryText" Text="{Binding SummaryText}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}" />
+                            <TextBlock Text="{Binding Device, StringFormat=実行環境: {0}}" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource SecondaryText}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Device}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button x:Name="OcrInstallButton" Command="{Binding DownloadCommand}" AutomationProperties.Name="文字認識のファイルをダウンロードする">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding IsInstalled}" Value="False" />
+                                                    <Condition Binding="{Binding IsDownloading}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE896;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" />
+                                    <TextBlock Text="ダウンロード" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SecondaryButton}" Content="中止" Command="{Binding CancelDownloadCommand}"
+                                    Visibility="{Binding IsDownloading, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    AutomationProperties.Name="ダウンロードを中止する" />
+                            <Button x:Name="OcrUninstallButton" Style="{StaticResource SecondaryButton}" Command="{Binding UninstallCommand}"
+                                    Visibility="{Binding IsInstalled, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    AutomationProperties.Name="文字認識のファイルを削除する">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" />
+                                    <TextBlock Text="削除" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel Margin="0,12,0,0" Visibility="{Binding IsDownloading, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <ProgressBar Height="4" Minimum="0" Maximum="1" Value="{Binding DownloadProgress, Mode=OneWay}" AutomationProperties.Name="ダウンロードの進み具合" />
+                        <TextBlock Text="{Binding DownloadProgressText}" Style="{StaticResource Description}" Margin="0,6,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding StatusMessage}" Margin="0,8,0,0" Foreground="{DynamicResource PrimaryText}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Description}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Style="{StaticResource Description}" Margin="0,12,0,0"
+                               Text="ONNX Runtime（MIT License）と DirectML（Microsoft のライセンス条項）は NuGet.org から、文字認識モデル PP-OCRv6 small（Apache License 2.0、RapidOCR による ONNX 変換）は ModelScope から取得します。取得したファイルは SHA-256 で照合してから保存します。" />
+                    <TextBlock Style="{StaticResource Description}" Margin="0,6,0,0" Text="{Binding InstallDirectory, StringFormat=保存先: {0}}" />
+                </StackPanel>
+            </Border>
             <Border Style="{StaticResource Card}" Margin="0">
                 <StackPanel>
                     <TextBlock Text="ファイルの関連付け" Style="{StaticResource SectionHeader}" />

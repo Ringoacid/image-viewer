@@ -24,6 +24,11 @@ if (Test-Path -LiteralPath $publishRoot) {
 dotnet publish $projectPath -c Release -r win-x64 --self-contained true -o $publishPath
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
 
+# 文字認識のネイティブ DLL は、利用者が選んだときだけ取得します。配布物に入っていたら中止します。
+$ocrNativeFiles = Get-ChildItem -LiteralPath $publishPath -Recurse -File |
+    Where-Object { $_.Name -like 'onnxruntime*.dll' -or $_.Name -eq 'DirectML.dll' }
+if ($ocrNativeFiles) { throw "OCR native files must not be packaged: $($ocrNativeFiles.Name -join ', ')" }
+
 Compress-Archive -LiteralPath $publishPath -DestinationPath $archivePath -Force
 Write-Host "Portable package: $archivePath"
 

@@ -3,10 +3,13 @@ using CommunityToolkit.Mvvm.Input;
 using ImageViewer.Helpers;
 using ImageViewer.Models;
 using Microsoft.Win32;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Windows;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -38,6 +41,8 @@ public partial class ViewerViewModel : ObservableObject
     private long frameRequestSequence;
     private long renderedFrameRequestSequence;
     private int displayedAnimationFrameIndex;
+    private CancellationTokenSource? recognitionCancellation;
+    private BitmapSource? recognizedImage;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(OpenImageCommand))]
@@ -49,7 +54,19 @@ public partial class ViewerViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasImage))]
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    [NotifyCanExecuteChangedFor(nameof(RecognizeTextCommand))]
     private BitmapSource? currentImage;
+
+    /// <summary>表示中の画像に対する文字認識の結果。画像が変わると消去します。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOcrResult))]
+    [NotifyPropertyChangedFor(nameof(RecognizedText))]
+    [NotifyPropertyChangedFor(nameof(OcrSummary))]
+    [NotifyCanExecuteChangedFor(nameof(CopyRecognizedTextCommand))]
+    private OcrResult? ocrResult;
+
+    [ObservableProperty] private bool isOcrPanelOpen;
+    [ObservableProperty] private string ocrMessage = "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FileName))]
@@ -66,6 +83,11 @@ public partial class ViewerViewModel : ObservableObject
     [ObservableProperty] private bool isAnimationFrameLoading;
 
     public bool HasImage => CurrentImage is not null;
+    public OcrViewModel Ocr { get; }
+    public bool HasOcrResult => OcrResult is { Lines.Count: > 0 };
+    public string RecognizedText => OcrResult?.Text ?? "";
+    public string OcrSummary => OcrResult is null ? ""
+        : $"{OcrResult.Lines.Count:N0} 行  ·  {OcrResult.Elapsed.TotalSeconds:0.0} 秒  ·  {OcrResult.Device}";
     public bool IsEmpty => !HasImage;
     public ThemePreference Theme
     {
@@ -151,6 +173,9 @@ public partial class ViewerViewModel : ObservableObject
         playAnimations = settings.PlayAnimations;
         theme = Enum.IsDefined(settings.Theme) ? settings.Theme : ThemePreference.System;
         settings.Theme = theme;
+        // 文字認識のファイルは設定と同じフォルダーに置きます。検証では一時フォルダーの設定を使うため、通常の保存先に触れません。
+        Ocr = new OcrViewModel(Path.Combine(Path.GetDirectoryName(settingsStore.FilePath)!, "ocr"));
+        Ocr.PropertyChanged += Ocr_PropertyChanged;
         playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(10),
@@ -335,7 +360,135 @@ public partial class ViewerViewModel : ObservableObject
         SaveSettings();
         RefreshAnimationProperties();
         StartPlayback();
+        // 再生を始めた後に呼び出し、認識する場合はアニメーションを一時停止させます。
+        RefreshRecognitionForNewImage();
         ScheduleNextImage();
+    }
+
+    partial void OnCurrentImageChanged(BitmapSource? value)
+    {
+        // アニメーションのフレームが変わったときは、前のフレームの枠を残しません。
+        if (OcrResult is not null && !ReferenceEquals(value, recognizedImage))
+        {
+            OcrResult = null;
+            OcrMessage = "表示中のフレームが変わりました。もう一度認識してください。";
+        }
+    }
+
+    private void Ocr_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(OcrViewModel.IsInstalled) && !Ocr.IsInstalled)
+        {
+            CancelRecognition();
+            OcrResult = null;
+            OcrMessage = "";
+        }
+    }
+
+    private bool CanRecognizeText() => HasImage && !isClosed;
+
+    /// <summary>文字認識のパネルを開き、インストール済みであれば表示中の画像を認識します。</summary>
+    [RelayCommand(CanExecute = nameof(CanRecognizeText))]
+    private async Task RecognizeTextAsync()
+    {
+        IsOcrPanelOpen = true;
+        // 未インストールのときは、パネルでダウンロードを案内するだけで通信しません。
+        if (Ocr.IsInstalled) await RunRecognitionAsync();
+    }
+
+    /// <summary>パネルの案内から追加ファイルを取得し、そのまま表示中の画像を認識します。</summary>
+    [RelayCommand]
+    private async Task DownloadOcrAsync()
+    {
+        if (!Ocr.DownloadCommand.CanExecute(null)) return;
+        await Ocr.DownloadCommand.ExecuteAsync(null);
+        if (Ocr.IsInstalled && IsOcrPanelOpen && HasImage && !isClosed) await RunRecognitionAsync();
+    }
+
+    [RelayCommand]
+    private void CloseOcrPanel()
+    {
+        IsOcrPanelOpen = false;
+        CancelRecognition();
+        OcrResult = null;
+        OcrMessage = "";
+    }
+
+    [RelayCommand(CanExecute = nameof(HasOcrResult))]
+    private void CopyRecognizedText() => SetClipboardText(RecognizedText, "認識した文字をコピーしました。");
+
+    /// <summary>画像の上で選択した文字をコピーします。</summary>
+    [RelayCommand]
+    private void CopyText(string? text)
+    {
+        if (!string.IsNullOrEmpty(text)) SetClipboardText(text, "選択した文字をコピーしました。");
+    }
+
+    private void SetClipboardText(string text, string message)
+    {
+        try
+        {
+            Clipboard.SetText(text);
+            StatusMessage = message;
+        }
+        catch (ExternalException ex)
+        {
+            StatusMessage = $"クリップボードにコピーできませんでした。 {ex.Message}";
+        }
+    }
+
+    private void RefreshRecognitionForNewImage()
+    {
+        CancelRecognition();
+        OcrResult = null;
+        OcrMessage = "";
+        // パネルを開いたまま画像を切り替えた場合は、新しい画像も続けて認識します。
+        if (IsOcrPanelOpen && Ocr.IsInstalled) _ = RunRecognitionAsync();
+    }
+
+    private void CancelRecognition()
+    {
+        recognitionCancellation?.Cancel();
+        recognitionCancellation = null;
+    }
+
+    private async Task RunRecognitionAsync()
+    {
+        if (CurrentImage is not { } image || !Ocr.IsInstalled || isClosed) return;
+        CancelRecognition();
+        var cancellation = recognitionCancellation = new CancellationTokenSource();
+        // 再生中のフレームと枠がずれないよう、認識する前に一時停止します。
+        PausePlayback();
+        OcrResult = null;
+        recognizedImage = image;
+        OcrMessage = "文字を認識しています…";
+        try
+        {
+            var result = await Ocr.RecognizeAsync(image, cancellation.Token);
+            if (cancellation.IsCancellationRequested || isClosed) return;
+            if (!ReferenceEquals(image, CurrentImage))
+            {
+                // 認識中にアニメーションを再生した場合は、別のフレームに枠を重ねません。
+                OcrMessage = "表示中のフレームが変わりました。もう一度認識してください。";
+                return;
+            }
+            OcrResult = result;
+            OcrMessage = result.Lines.Count == 0 ? "文字が見つかりませんでした。" : "";
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            // ネイティブ DLL の読み込み、ONNX Runtime、OpenCV、メモリー不足など、失敗の原因が多岐にわたるため、
+            // 画像を開く処理と同じく、パネルに表示してアプリを終了させません。
+            if (!cancellation.IsCancellationRequested && !isClosed) OcrMessage = $"文字を認識できませんでした。 {ex.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(recognitionCancellation, cancellation)) recognitionCancellation = null;
+            cancellation.Dispose();
+        }
     }
 
     private void ScheduleNextImage()
@@ -568,6 +721,9 @@ public partial class ViewerViewModel : ObservableObject
     public void Close()
     {
         isClosed = true;
+        CancelRecognition();
+        Ocr.PropertyChanged -= Ocr_PropertyChanged;
+        Ocr.Dispose();
         imagePrefetch.Dispose();
         PausePlayback();
         InvalidateFrameRequests();
