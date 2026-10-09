@@ -12,9 +12,9 @@
     <RootNamespace>ImageViewer</RootNamespace>
     <Product>Image Viewer</Product>
     <Description>Windows向け画像ビューア</Description>
-    <Version>1.3.1</Version>
-    <AssemblyVersion>1.3.1.0</AssemblyVersion>
-    <FileVersion>1.3.1.0</FileVersion>
+    <Version>1.4.0</Version>
+    <AssemblyVersion>1.4.0.0</AssemblyVersion>
+    <FileVersion>1.4.0.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>
