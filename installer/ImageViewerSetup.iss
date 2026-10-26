@@ -1,6 +1,6 @@
 ; ランタイム同梱の画像ビューア用インストーラー
 #define MyAppName "Image Viewer"
-#define MyAppVersion "1.5.1.0"
+#define MyAppVersion "1.5.2.0"
 #define BuildOutput "..\dist\ImageViewer-win-x64"
 
 [Setup]
