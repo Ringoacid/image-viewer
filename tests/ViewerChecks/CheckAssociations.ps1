@@ -51,7 +51,7 @@ Assert-True ($extensions.Count -gt 0) 'No supported extensions found.'
 Assert-True (@($extensions | Sort-Object -Unique).Count -eq $extensions.Count) 'Duplicate supported extensions.'
 Assert-True ($installer -match '(?m)^PrivilegesRequired=lowest\s*$') 'Installation must remain per-user without elevation.'
 Assert-True ($installer -match '(?m)^ChangesAssociations=yes\s*$') 'Windows Shell must be notified when associations change.'
-Assert-True ($installer -match '#define\s+MyAppVersion\s+"1\.5\.2\.0"') 'Installer version must be 1.5.2.0.'
+Assert-True ($installer -match '#define\s+MyAppVersion\s+"1\.5\.3\.0"') 'Installer version must be 1.5.3.0.'
 
 $privateKeys = @(
     'Software\Classes\ImageViewer.Image',
