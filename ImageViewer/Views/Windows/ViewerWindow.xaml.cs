@@ -1,7 +1,9 @@
 using ImageViewer.ViewModels.Windows;
 using ImageViewer.Helpers;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -39,6 +41,10 @@ public partial class ViewerWindow : Window
     {
         startupArgs = args;
         ViewModel = new ViewerViewModel(settingsStore);
+        // 確認、ごみ箱、「プログラムから開く」のダイアログを、このウィンドウの前面に表示します。
+        ViewModel.GetOwnerHandle = () => new WindowInteropHelper(this).Handle;
+        ViewModel.ConfirmDeletion = name => MessageBox.Show(this, ViewerViewModel.DeletionQuestion(name), "Image Viewer",
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes;
         DataContext = ViewModel;
         InitializeComponent();
         _ = new ViewerThemeController(this, ViewModel);
@@ -82,11 +88,18 @@ public partial class ViewerWindow : Window
         // 全画面でバーが隠れていても、Tab で再生コントロールへ移れます。
         if (IsFullScreen && ViewModel.HasAnimation) RestartCursorTimer();
         // 画像の上で選択した文字は、Ctrl＋C でコピーし、Ctrl＋A ですべて選択します。
+        // 文字を選択していないときの Ctrl＋C は、表示中の画像をコピーします。
         if (Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBoxBase)
         {
             if (e.Key == Key.C && ImageViewer.HasTextSelection)
             {
                 ViewModel.CopyTextCommand.Execute(ImageViewer.SelectedText);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.C && ViewModel.HasImage)
+            {
+                if (!e.IsRepeat && ViewModel.CopyImageCommand.CanExecute(null)) ViewModel.CopyImageCommand.Execute(null);
                 e.Handled = true;
                 return;
             }
@@ -183,9 +196,34 @@ public partial class ViewerWindow : Window
                 if (ViewModel.IsOcrPanelOpen) ViewModel.CloseOcrPanelCommand.Execute(null);
                 else if (ViewModel.RecognizeTextCommand.CanExecute(null)) ViewModel.RecognizeTextCommand.Execute(null);
                 break;
+            // 押し続けたときの繰り返しでは、回転や削除を重ねて実行しません。
+            case Key.R: ExecuteOnce(ViewModel.RotateClockwiseCommand, e); break;
+            case Key.L: ExecuteOnce(ViewModel.RotateCounterclockwiseCommand, e); break;
+            case Key.H: ExecuteOnce(ViewModel.FlipHorizontalCommand, e); break;
+            case Key.V: ExecuteOnce(ViewModel.FlipVerticalCommand, e); break;
+            case Key.Delete: ExecuteOnce(ViewModel.DeleteImageCommand, e); break;
             default: return;
         }
         e.Handled = true;
+    }
+
+    private static void ExecuteOnce(ICommand command, KeyEventArgs e)
+    {
+        if (!e.IsRepeat && command.CanExecute(null)) command.Execute(null);
+    }
+
+    private void ImageViewer_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        // 画像がないときは、すべて使えない項目のメニューを開きません。
+        if (!ViewModel.HasImage) e.Handled = true;
+    }
+
+    private void MoreActions_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = (ContextMenu)FindResource("ImageContextMenu");
+        menu.PlacementTarget = MoreActionsButton;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
     private void ZoomIn_Click(object sender, RoutedEventArgs e) => ImageViewer.ZoomIn();
     private void ZoomOut_Click(object sender, RoutedEventArgs e) => ImageViewer.ZoomOut();

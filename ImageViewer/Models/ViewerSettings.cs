@@ -11,5 +11,20 @@ public class ViewerSettings
 
     public ThemePreference Theme { get; set; } = ThemePreference.System;
 
+    /// <summary>画像をごみ箱へ移動する前に確認するかどうか。</summary>
+    public bool ConfirmBeforeDelete { get; set; } = true;
+
+    /// <summary>回転・反転を画像ファイルに自動で上書き保存するかどうか。</summary>
+    public bool SaveOrientationToFile { get; set; } = false;
+
+    /// <summary>非可逆圧縮の WebP も、画質が落ちることを承知で保存し直すかどうか。</summary>
+    public bool SaveLossyWebP { get; set; } = false;
+
+    /// <summary>アニメーション（GIF、APNG、WebP）も、全フレームを回転して保存するかどうか。</summary>
+    public bool SaveAnimations { get; set; } = false;
+
+    /// <summary>メタデータを引き継げない形式も保存するかどうか。</summary>
+    public bool SaveWithoutMetadata { get; set; } = false;
+
     public string? LastImagePath { get; set; }
 }

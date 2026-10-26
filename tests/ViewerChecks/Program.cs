@@ -48,13 +48,18 @@ internal static class Program
                     foreach (var test in OcrChecks.Cases())
                         await CheckAsync(test.Name, _ => test.Run());
                 }
+                else if (args.SequenceEqual(new[] { "--file-actions" }))
+                {
+                    foreach (var test in FileActionChecks.Cases())
+                        await CheckAsync(test.Name, _ => test.Run());
+                }
                 else if (args.Length == 0)
                 {
                     await RunChecksAsync();
                 }
                 else
                 {
-                    throw new ArgumentException("Usage: ViewerChecks [--settings-lifecycle | --themes | --decoder | --prefetch | --ocr]");
+                    throw new ArgumentException("Usage: ViewerChecks [--settings-lifecycle | --themes | --decoder | --prefetch | --ocr | --file-actions]");
                 }
                 Console.WriteLine($"{checks - failures}/{checks} checks passed.");
                 exitCode = failures == 0 ? 0 : 1;
@@ -99,6 +104,10 @@ internal static class Program
             await CheckAsync(test.Name, _ => test.Run());
         }
         foreach (var test in OcrChecks.Cases())
+        {
+            await CheckAsync(test.Name, _ => test.Run());
+        }
+        foreach (var test in FileActionChecks.Cases())
         {
             await CheckAsync(test.Name, _ => test.Run());
         }

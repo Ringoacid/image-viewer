@@ -43,18 +43,39 @@ public partial class ViewerViewModel : ObservableObject
     private int displayedAnimationFrameIndex;
     private CancellationTokenSource? recognitionCancellation;
     private BitmapSource? recognizedImage;
+    // 向きを適用する前の、表示中の画像またはアニメーションのフレーム。
+    private BitmapSource? displayedFrame;
+    // 読み込んだ画像に対する表示中の向きと、画像ファイルに保存済みの向き。
+    private ImageOrientation orientation;
+    private ImageOrientation savedOrientation;
+    private Task? orientationSaveLoop;
+    private Task? orientationSaveWork;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(OpenImageCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(PreviousImageCommand))]
     [NotifyCanExecuteChangedFor(nameof(NextImageCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RotateClockwiseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RotateCounterclockwiseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FlipHorizontalCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FlipVerticalCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteImageCommand))]
     private bool isBusy;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasImage))]
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
     [NotifyCanExecuteChangedFor(nameof(RecognizeTextCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RotateClockwiseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RotateCounterclockwiseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FlipHorizontalCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FlipVerticalCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteImageCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CopyImageCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CopyPathCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ShowInExplorerCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenWithCommand))]
     private BitmapSource? currentImage;
 
     /// <summary>表示中の画像に対する文字認識の結果。画像が変わると消去します。</summary>
@@ -81,6 +102,24 @@ public partial class ViewerViewModel : ObservableObject
     [ObservableProperty] private bool playAnimations = true;
     [ObservableProperty] private bool preserveViewportOnFrameChange;
     [ObservableProperty] private bool isAnimationFrameLoading;
+    [ObservableProperty] private bool confirmBeforeDelete = true;
+    [ObservableProperty] private bool saveOrientationToFile;
+    [ObservableProperty] private bool saveLossyWebP;
+    [ObservableProperty] private bool saveAnimations;
+    [ObservableProperty] private bool saveWithoutMetadata;
+
+    /// <summary>Windows のダイアログの所有者にするウィンドウ。</summary>
+    internal Func<IntPtr> GetOwnerHandle { get; set; } = () => IntPtr.Zero;
+
+    /// <summary>ごみ箱へ移動する前の確認。引数はファイル名で、移動する場合に true を返します。ウィンドウが所有者を指定して差し替えます。</summary>
+    internal Func<string, bool> ConfirmDeletion { get; set; } = name => MessageBox.Show(
+        DeletionQuestion(name), "Image Viewer", MessageBoxButton.YesNo, MessageBoxImage.Question,
+        MessageBoxResult.Yes) == MessageBoxResult.Yes;
+
+    /// <summary>ごみ箱へ移動する処理。取り消した場合は false を返します。検証では差し替えて、利用者のごみ箱に送りません。</summary>
+    internal Func<string, bool> MoveToRecycleBin { get; set; }
+
+    internal static string DeletionQuestion(string name) => $"「{name}」をごみ箱へ移動しますか？";
 
     public bool HasImage => CurrentImage is not null;
     public OcrViewModel Ocr { get; }
@@ -161,6 +200,7 @@ public partial class ViewerViewModel : ObservableObject
     internal ViewerViewModel(ViewerSettingsStore? store, StaticImagePrefetch prefetch)
     {
         imagePrefetch = prefetch;
+        MoveToRecycleBin = path => ShellFileActions.MoveToRecycleBin(path, GetOwnerHandle());
         settingsStore = store ?? new ViewerSettingsStore();
         try { settings = settingsStore.Load(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -171,6 +211,11 @@ public partial class ViewerViewModel : ObservableObject
         // 初期化では保存を発生させません。
         restoreLastImage = settings.RestoreLastImage;
         playAnimations = settings.PlayAnimations;
+        confirmBeforeDelete = settings.ConfirmBeforeDelete;
+        saveOrientationToFile = settings.SaveOrientationToFile;
+        saveLossyWebP = settings.SaveLossyWebP;
+        saveAnimations = settings.SaveAnimations;
+        saveWithoutMetadata = settings.SaveWithoutMetadata;
         theme = Enum.IsDefined(settings.Theme) ? settings.Theme : ThemePreference.System;
         settings.Theme = theme;
         // 文字認識のファイルは設定と同じフォルダーに置きます。検証では一時フォルダーの設定を使うため、通常の保存先に触れません。
@@ -188,6 +233,38 @@ public partial class ViewerViewModel : ObservableObject
         settings.RestoreLastImage = value;
         SaveSettings();
     }
+
+    partial void OnConfirmBeforeDeleteChanged(bool value)
+    {
+        settings.ConfirmBeforeDelete = value;
+        SaveSettings();
+    }
+
+    partial void OnSaveOrientationToFileChanged(bool value)
+    {
+        settings.SaveOrientationToFile = value;
+        SaveSettings();
+    }
+
+    partial void OnSaveLossyWebPChanged(bool value)
+    {
+        settings.SaveLossyWebP = value;
+        SaveSettings();
+    }
+
+    partial void OnSaveAnimationsChanged(bool value)
+    {
+        settings.SaveAnimations = value;
+        SaveSettings();
+    }
+
+    partial void OnSaveWithoutMetadataChanged(bool value)
+    {
+        settings.SaveWithoutMetadata = value;
+        SaveSettings();
+    }
+
+    private OrientationSaveOptions SaveOptions => new(SaveLossyWebP, SaveAnimations, SaveWithoutMetadata);
 
     partial void OnPlayAnimationsChanged(bool value)
     {
@@ -262,6 +339,7 @@ public partial class ViewerViewModel : ObservableObject
         imagePrefetch.Clear();
         try
         {
+            await FlushOrientationSaveAsync();
             string fullPath = Path.GetFullPath(path);
             bool isDirectory = Directory.Exists(fullPath);
             if (!isDirectory && (!File.Exists(fullPath) || !DirectoryImageCatalog.IsSupported(fullPath)))
@@ -300,28 +378,115 @@ public partial class ViewerViewModel : ObservableObject
     {
         if (!CanNavigate() || isClosed) return;
         IsBusy = true;
-        string? firstError = null;
         try
         {
+            await FlushOrientationSaveAsync();
             // 壊れた画像や削除済み画像はスキップして、最大一周で打ち切ります。
-            for (int offset = 1; offset < imagePaths.Length; offset++)
-            {
-                int index = (currentIndex + direction * offset + imagePaths.Length) % imagePaths.Length;
-                try
-                {
-                    StatusMessage = "画像を読み込み中…";
-                    bool decodeAnimation = PlayAnimations;
-                    var bitmap = await DecodeAsync(imagePaths[index], decodeAnimation);
-                    if (isClosed) { bitmap.Dispose(); return; }
-                    SetCurrentImage(index, bitmap, decodeAnimation);
-                    if (firstError is not null) StatusMessage = "読み込めない画像をスキップしました。";
-                    return;
-                }
-                catch (Exception ex) { firstError ??= ex.Message; }
-            }
-            StatusMessage = $"他に読み込める画像がありません。 {firstError}";
+            int count = imagePaths.Length, start = currentIndex;
+            var (shown, firstError) = await ShowFirstLoadableAsync(
+                Enumerable.Range(1, count - 1).Select(offset => (start + direction * offset + count) % count));
+            if (isClosed) return;
+            if (!shown) StatusMessage = $"他に読み込める画像がありません。 {firstError}";
+            else if (firstError is not null) StatusMessage = "読み込めない画像をスキップしました。";
         }
         finally { IsBusy = false; }
+    }
+
+    /// <summary>候補の順に読み込み、最初に読み込めた画像を表示します。読み込めなかった最初の理由も返します。</summary>
+    private async Task<(bool Shown, string? FirstError)> ShowFirstLoadableAsync(IEnumerable<int> indices)
+    {
+        string? firstError = null;
+        foreach (int index in indices)
+        {
+            try
+            {
+                StatusMessage = "画像を読み込み中…";
+                bool decodeAnimation = PlayAnimations;
+                var bitmap = await DecodeAsync(imagePaths[index], decodeAnimation);
+                if (isClosed) { bitmap.Dispose(); return (false, firstError); }
+                SetCurrentImage(index, bitmap, decodeAnimation);
+                return (true, firstError);
+            }
+            catch (Exception ex) { firstError ??= ex.Message; }
+        }
+        return (false, firstError);
+    }
+
+    /// <summary>表示中の画像をごみ箱へ移動し、同じフォルダーの次の画像を表示します。</summary>
+    [RelayCommand(CanExecute = nameof(CanEditImage))]
+    private async Task DeleteImageAsync()
+    {
+        if (!CanEditImage()) return;
+        string path = CurrentImagePath!;
+        string name = Path.GetFileName(path);
+        IsBusy = true;
+        try
+        {
+            await FlushOrientationSaveAsync();
+            if (isClosed || (ConfirmBeforeDelete && !ConfirmDeletion(name))) return;
+            bool moved;
+            try { moved = MoveToRecycleBin(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+            {
+                StatusMessage = $"「{name}」をごみ箱へ移動できませんでした。 {ex.Message}";
+                return;
+            }
+            if (isClosed) return;
+            if (!moved)
+            {
+                StatusMessage = "ごみ箱への移動を取り消しました。";
+                return;
+            }
+
+            string deleted = $"「{name}」をごみ箱へ移動しました。";
+            // 削除した画像の位置に、次の画像が繰り上がります。最後の画像を削除した場合は先頭へ戻ります。
+            int start = currentIndex;
+            imagePaths = imagePaths.Where((_, index) => index != start).ToArray();
+            int count = imagePaths.Length;
+            var (shown, firstError) = count == 0 ? (false, null)
+                : await ShowFirstLoadableAsync(Enumerable.Range(0, count).Select(offset => (start + offset) % count));
+            if (isClosed) return;
+            if (shown)
+            {
+                StatusMessage = firstError is null ? deleted : $"{deleted} 読み込めない画像をスキップしました。";
+                return;
+            }
+            ClearCurrentImage();
+            StatusMessage = count == 0 ? $"{deleted} このフォルダーに他の画像はありません。"
+                : $"{deleted} 他に読み込める画像がありません。 {firstError}";
+        }
+        finally { IsBusy = false; }
+    }
+
+    /// <summary>画像を表示していない状態に戻します。</summary>
+    private void ClearCurrentImage()
+    {
+        PausePlayback();
+        InvalidateFrameRequests();
+        imagePrefetch.Clear();
+        pendingAnimationReload = false;
+        pendingAnimationFrameIndex = -1;
+        IsAnimationFrameLoading = false;
+        ReleaseDecodedImage(decodedImage);
+        decodedImage = null;
+        decodedForAnimation = false;
+        animationTimeline = null;
+        displayedFrame = null;
+        orientation = savedOrientation = ImageOrientation.Identity;
+        imagePaths = [];
+        currentIndex = -1;
+        CurrentImagePath = null;
+        CurrentImage = null;
+        PositionText = "画像がありません";
+        ImageDetails = "";
+        OnPropertyChanged(nameof(HasMultipleImages));
+        RefreshAnimationProperties();
+        CancelRecognition();
+        OcrResult = null;
+        OcrMessage = "";
+        // 削除した画像を、次回の起動時に開こうとしないようにします。
+        settings.LastImagePath = null;
+        SaveSettings();
     }
 
     private Task<DecodedViewerImage> DecodeAsync(string path, bool decodeAnimation)
@@ -344,19 +509,21 @@ public partial class ViewerViewModel : ObservableObject
         displayedAnimationFrameIndex = 0;
         renderedFrameRequestSequence = frameRequestSequence;
         var bitmap = image.Frames[0];
+        // 回転・反転は画像ごとの表示です。保存した場合は、次に開いたときにファイルの内容として表示されます。
+        orientation = savedOrientation = ImageOrientation.Identity;
+        displayedFrame = bitmap;
         // 新しいファイルでは全体表示に戻し、同じファイルのフレーム更新では位置を維持します。
         PreserveViewportOnFrameChange = false;
         currentIndex = index;
         CurrentImagePath = imagePaths[index];
         FolderPath = Path.GetDirectoryName(CurrentImagePath)!;
         PositionText = $"{index + 1} / {imagePaths.Length}";
-        ImageDetails = $"{bitmap.PixelWidth:N0} × {bitmap.PixelHeight:N0} px  ·  {Path.GetExtension(CurrentImagePath).TrimStart('.').ToUpperInvariant()}"
-            + FormatFileSize(CurrentImagePath);
         OnPropertyChanged(nameof(HasMultipleImages));
         CurrentImage = bitmap;
+        UpdateImageDetails();
         PreserveViewportOnFrameChange = image.IsAnimated;
         settings.LastImagePath = CurrentImagePath;
-        StatusMessage = "← → 画像切り替え   ·   Ctrl＋ホイール 拡大・縮小   ·   右ドラッグ 移動";
+        StatusMessage = "← → 画像切り替え   ·   Ctrl＋ホイール 拡大・縮小   ·   右ドラッグ 移動   ·   右クリック メニュー";
         SaveSettings();
         RefreshAnimationProperties();
         StartPlayback();
@@ -488,6 +655,185 @@ public partial class ViewerViewModel : ObservableObject
         {
             if (ReferenceEquals(recognitionCancellation, cancellation)) recognitionCancellation = null;
             cancellation.Dispose();
+        }
+    }
+
+    private bool CanEditImage() => HasImage && CurrentImagePath is not null && !IsBusy && !isClosed;
+
+    [RelayCommand(CanExecute = nameof(CanEditImage))]
+    private void RotateClockwise() => ChangeOrientation(orientation.RotateClockwise(), "右に 90° 回転しました。");
+
+    [RelayCommand(CanExecute = nameof(CanEditImage))]
+    private void RotateCounterclockwise() => ChangeOrientation(orientation.RotateCounterclockwise(), "左に 90° 回転しました。");
+
+    [RelayCommand(CanExecute = nameof(CanEditImage))]
+    private void FlipHorizontal() => ChangeOrientation(orientation.FlipHorizontal(), "左右に反転しました。");
+
+    [RelayCommand(CanExecute = nameof(CanEditImage))]
+    private void FlipVertical() => ChangeOrientation(orientation.FlipVertical(), "上下に反転しました。");
+
+    private void ChangeOrientation(ImageOrientation next, string message)
+    {
+        if (!CanEditImage() || displayedFrame is null || decodedImage is null) return;
+        orientation = next;
+        // 静止画は全体表示に戻します。アニメーションは縦横の大きさが変わらなければ、倍率と位置を保ちます。
+        CurrentImage = ApplyOrientation(displayedFrame);
+        UpdateImageDetails();
+        // 認識した文字の枠は回転前の位置を指すため、パネルを開いている場合は認識し直します。
+        RefreshRecognitionForNewImage();
+        string path = CurrentImagePath!;
+        if (!SaveOrientationToFile) StatusMessage = message;
+        else if (!ImageFileOrientation.IsSupported(path))
+            StatusMessage = $"{message} この形式は上書き保存に対応していないため、表示だけを変更しました。";
+        else if (orientationSaveLoop is not { IsCompleted: false })
+        {
+            // 保存中に続けて操作した場合は、実行中の保存が終わってから、最新の向きをまとめて保存します。
+            orientationSaveLoop = SaveOrientationAsync(path);
+        }
+    }
+
+    private BitmapSource ApplyOrientation(BitmapSource frame)
+    {
+        if (orientation.IsIdentity) return frame;
+        var rotated = new TransformedBitmap(frame, orientation.ToTransform());
+        rotated.Freeze();
+        return rotated;
+    }
+
+    private async Task SaveOrientationAsync(string path)
+    {
+        // 保存の途中で設定をオフにした場合は、それ以降の向きを保存しません。
+        while (!isClosed && SaveOrientationToFile && orientation != savedOrientation)
+        {
+            var target = orientation;
+            // ファイルはすでに保存済みの向きになっているため、そこからの差分だけを適用します。
+            var change = savedOrientation.Inverse().Then(target);
+            var options = SaveOptions;
+            StatusMessage = "向きを画像ファイルに保存しています…";
+            // アニメーションはフレームごとに進み具合を表示します。
+            var progress = new Progress<string>(step =>
+            {
+                if (!isClosed && orientationSaveWork is { IsCompleted: false }) StatusMessage = $"向きを画像ファイルに保存しています（{step}）…";
+            });
+            var work = Task.Run(() =>
+            {
+                var saved = ImageFileOrientation.Apply(path, change, options, progress);
+                savedOrientation = target;
+                return saved;
+            });
+            orientationSaveWork = work;
+            OrientationSaveResult result;
+            try { result = await work; }
+            catch (OrientationSaveSkippedException ex)
+            {
+                // 設定や画像の内容により保存しなかった場合は、ファイルを変えずに表示だけを回転します。
+                if (!isClosed) StatusMessage = $"{ex.Message} 表示だけを回転しています。";
+                return;
+            }
+            catch (Exception ex)
+            {
+                // 読み取り専用のファイルや未対応のデータでも、表示の向きはそのまま使えます。
+                if (!isClosed) StatusMessage = $"向きを保存できませんでした。表示だけを変更しています。 {ex.Message}";
+                return;
+            }
+            if (isClosed) return;
+            UpdateImageDetails();
+            if (orientation == savedOrientation)
+                StatusMessage = result == OrientationSaveResult.SavedWithoutMetadata
+                    ? $"向きを「{Path.GetFileName(path)}」に保存しました。メタデータは引き継いでいません。"
+                    : $"向きを「{Path.GetFileName(path)}」に保存しました。";
+        }
+    }
+
+    /// <summary>画像を切り替える前に、表示中の画像の向きの保存が終わるのを待ちます。</summary>
+    internal Task FlushOrientationSaveAsync() => orientationSaveLoop ?? Task.CompletedTask;
+
+    /// <summary>
+    /// 終了時に保存中の処理を待ち、続けて保存する予定だった最新の向きも保存します。
+    /// ウィンドウを閉じた後に呼ばれるため、長いアニメーションの保存を待つ間も画面は固まって見えません。
+    /// </summary>
+    private void FinishOrientationSave()
+    {
+        if (orientationSaveLoop is not { IsCompleted: false } || CurrentImagePath is not { } path || !SaveOrientationToFile) return;
+        try
+        {
+            // 待たずに終了すると、保存の途中でプロセスが終わり、一時ファイルが残ります。
+            if (orientationSaveWork?.Wait(TimeSpan.FromMinutes(10)) == false) return;
+        }
+        catch (AggregateException) { return; }
+        if (orientation == savedOrientation) return;
+        try { ImageFileOrientation.Apply(path, savedOrientation.Inverse().Then(orientation), SaveOptions); }
+        catch (Exception)
+        {
+            // 終了中は結果を表示できません。保存しなかった場合も、元のファイルはそのまま残ります。
+        }
+    }
+
+    private void UpdateImageDetails()
+    {
+        if (CurrentImagePath is not { } path || CurrentImage is not { } image)
+        {
+            ImageDetails = "";
+            return;
+        }
+        ImageDetails = $"{image.PixelWidth:N0} × {image.PixelHeight:N0} px  ·  {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()}"
+            + FormatFileSize(path);
+    }
+
+    /// <summary>表示中の画像（回転・反転を含む）をクリップボードにコピーします。PNG 形式も加え、透明度を保ちます。</summary>
+    [RelayCommand(CanExecute = nameof(HasImage))]
+    private async Task CopyImageAsync()
+    {
+        if (CurrentImage is not { } image) return;
+        try
+        {
+            byte[] png = await Task.Run(() =>
+            {
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(image));
+                using var stream = new MemoryStream();
+                encoder.Save(stream);
+                return stream.ToArray();
+            });
+            if (isClosed) return;
+            var data = new DataObject();
+            data.SetImage(image);
+            data.SetData("PNG", new MemoryStream(png));
+            Clipboard.SetDataObject(data, copy: true);
+            StatusMessage = "画像をコピーしました。";
+        }
+        catch (Exception ex) when (ex is ExternalException or OutOfMemoryException or NotSupportedException)
+        {
+            if (!isClosed) StatusMessage = $"画像をコピーできませんでした。 {ex.Message}";
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(HasImage))]
+    private void CopyPath()
+    {
+        if (CurrentImagePath is { } path) SetClipboardText(path, "ファイルのパスをコピーしました。");
+    }
+
+    [RelayCommand(CanExecute = nameof(HasImage))]
+    private void ShowInExplorer()
+    {
+        if (CurrentImagePath is not { } path) return;
+        try { ShellFileActions.ShowInExplorer(path); }
+        catch (Exception ex) when (ex is COMException or ArgumentException or IOException)
+        {
+            StatusMessage = $"エクスプローラーで表示できませんでした。 {ex.Message}";
+        }
+    }
+
+    /// <summary>Windows の「プログラムから開く」で、表示中の画像を別のアプリで開きます。</summary>
+    [RelayCommand(CanExecute = nameof(HasImage))]
+    private void OpenWith()
+    {
+        if (CurrentImagePath is not { } path) return;
+        try { ShellFileActions.OpenWith(path, GetOwnerHandle()); }
+        catch (Exception ex) when (ex is Win32Exception or ArgumentException or IOException)
+        {
+            StatusMessage = $"「プログラムから開く」を表示できませんでした。 {ex.Message}";
         }
     }
 
@@ -650,7 +996,8 @@ public partial class ViewerViewModel : ObservableObject
 
     private void DisplayDecodedFrame(BitmapSource frame, int frameIndex, long sequence)
     {
-        CurrentImage = frame;
+        displayedFrame = frame;
+        CurrentImage = ApplyOrientation(frame);
         renderedFrameRequestSequence = sequence;
         if (displayedAnimationFrameIndex == frameIndex) return;
         displayedAnimationFrameIndex = frameIndex;
@@ -721,6 +1068,7 @@ public partial class ViewerViewModel : ObservableObject
     public void Close()
     {
         isClosed = true;
+        FinishOrientationSave();
         CancelRecognition();
         Ocr.PropertyChanged -= Ocr_PropertyChanged;
         Ocr.Dispose();

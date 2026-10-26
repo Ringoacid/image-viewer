@@ -92,6 +92,8 @@ public partial class ViewerImage : UserControl
     private bool _fitQueued;
     private bool _isPanning;
     private Point _lastPanPosition;
+    private Point _panStartPosition;
+    private bool _panMoved;
     private Cursor? _cursorBeforePan;
     private Window? _ownerWindow;
     private bool _resetOnNextSourceChange = true;
@@ -334,6 +336,8 @@ public partial class ViewerImage : UserControl
         if (!scrollViewer.CaptureMouse()) return;
 
         Focus();
+        _panStartPosition = position;
+        _panMoved = false;
         _lastPanPosition = position;
         _cursorBeforePan = scrollViewer.Cursor;
         scrollViewer.SetCurrentValue(CursorProperty, Cursors.SizeAll);
@@ -355,6 +359,9 @@ public partial class ViewerImage : UserControl
         }
 
         var position = e.GetPosition(scrollViewer);
+        var fromStart = position - _panStartPosition;
+        if (Math.Abs(fromStart.X) > SystemParameters.MinimumHorizontalDragDistance
+            || Math.Abs(fromStart.Y) > SystemParameters.MinimumVerticalDragDistance) _panMoved = true;
         var movement = _lastPanPosition - position;
         scrollViewer.ScrollToHorizontalOffset(scrollViewer.HorizontalOffset + movement.X);
         scrollViewer.ScrollToVerticalOffset(scrollViewer.VerticalOffset + movement.Y);
@@ -365,8 +372,10 @@ public partial class ViewerImage : UserControl
     private void ViewerImage_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
         if (!_isPanning) return;
+        bool moved = _panMoved;
         EndPan();
-        e.Handled = true;
+        // ドラッグせずに離した場合は処理済みにせず、右クリックとして ContextMenu を開かせます。
+        if (moved) e.Handled = true;
     }
 
     private void ViewerImage_LostMouseCapture(object sender, MouseEventArgs e)

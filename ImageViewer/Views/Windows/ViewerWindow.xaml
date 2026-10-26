@@ -88,11 +88,57 @@
                 <Setter Property="FontSize" Value="16" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
+            <!--
+                画像の右クリックと、ツールバーの「その他の操作」で開くメニュー。
+                開く場所ごとに別のインスタンスを作り、開いた要素の DataContext を使います。
+            -->
+            <ContextMenu x:Key="ImageContextMenu" x:Shared="False"
+                         DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                <MenuItem Header="画像をコピー" InputGestureText="Ctrl+C" Command="{Binding CopyImageCommand}">
+                    <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE8C8;" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="パスをコピー" InputGestureText="Ctrl+Shift+C" Command="{Binding CopyPathCommand}">
+                    <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE71B;" /></MenuItem.Icon>
+                </MenuItem>
+                <Separator />
+                <MenuItem Header="右に回転" InputGestureText="R" Command="{Binding RotateClockwiseCommand}">
+                    <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE7AD;" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="左に回転" InputGestureText="L" Command="{Binding RotateCounterclockwiseCommand}">
+                    <MenuItem.Icon>
+                        <TextBlock Style="{StaticResource MenuIcon}" Text="&#xE7AD;">
+                            <TextBlock.RenderTransform><ScaleTransform ScaleX="-1" /></TextBlock.RenderTransform>
+                        </TextBlock>
+                    </MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="左右反転" InputGestureText="H" Command="{Binding FlipHorizontalCommand}">
+                    <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE8AB;" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="上下反転" InputGestureText="V" Command="{Binding FlipVerticalCommand}">
+                    <MenuItem.Icon>
+                        <TextBlock Style="{StaticResource MenuIcon}" Text="&#xE8AB;">
+                            <TextBlock.RenderTransform><RotateTransform Angle="90" /></TextBlock.RenderTransform>
+                        </TextBlock>
+                    </MenuItem.Icon>
+                </MenuItem>
+                <Separator />
+                <MenuItem Header="エクスプローラーで表示" Command="{Binding ShowInExplorerCommand}">
+                    <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xEC50;" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="プログラムから開く…" Command="{Binding OpenWithCommand}">
+                    <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE7AC;" /></MenuItem.Icon>
+                </MenuItem>
+                <Separator />
+                <MenuItem Header="ごみ箱へ移動" InputGestureText="Delete" Command="{Binding DeleteImageCommand}">
+                    <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE74D;" /></MenuItem.Icon>
+                </MenuItem>
+            </ContextMenu>
         </ResourceDictionary>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenImageCommand}" />
         <KeyBinding Key="O" Modifiers="Control+Shift" Command="{Binding OpenFolderCommand}" />
+        <KeyBinding Key="C" Modifiers="Control+Shift" Command="{Binding CopyPathCommand}" />
         <KeyBinding Key="Left" Modifiers="Control" Command="{Binding PreviousFrameCommand}" />
         <KeyBinding Key="Right" Modifiers="Control" Command="{Binding NextFrameCommand}" />
     </Window.InputBindings>
@@ -140,11 +186,15 @@
                             ToolTip="ウィンドウに合わせる（F）" AutomationProperties.Name="ウィンドウに合わせる" />
                     <Button Style="{StaticResource TextIconButton}" Content="1:1" Click="ActualSize_Click" IsEnabled="{Binding HasImage}"
                             ToolTip="実際のサイズ（1）" AutomationProperties.Name="実際のサイズ" />
+                    <Button x:Name="RotateClockwiseButton" Style="{StaticResource IconButton}" Content="&#xE7AD;" Command="{Binding RotateClockwiseCommand}"
+                            ToolTip="右に回転（R）。左に回転は L" AutomationProperties.Name="右に回転" />
                     <Rectangle Style="{StaticResource ToolbarSeparator}" />
                     <Button x:Name="RecognizeTextButton" Style="{StaticResource IconButton}" Content="&#xE8C1;" Command="{Binding RecognizeTextCommand}"
                             ToolTip="画像の文字を認識してコピー（T）" AutomationProperties.Name="文字認識" />
                     <Button Style="{StaticResource IconButton}" Content="&#xE740;" Click="FullScreen_Click" IsEnabled="{Binding HasImage}"
                             ToolTip="画像だけを全画面で表示（F11 / ダブルクリック）。Escで戻る" AutomationProperties.Name="全画面" />
+                    <Button x:Name="MoreActionsButton" Style="{StaticResource IconButton}" Content="&#xE712;" Click="MoreActions_Click" IsEnabled="{Binding HasImage}"
+                            ToolTip="その他の操作（コピー、回転、エクスプローラーで表示、削除など）。画像の右クリックでも開けます" AutomationProperties.Name="その他の操作" />
                     <Button Style="{StaticResource IconButton}" Content="&#xE713;" Click="Settings_Click"
                             ToolTip="設定" AutomationProperties.Name="設定" />
                 </StackPanel>
@@ -169,7 +219,8 @@
             </Grid.Style>
             <controls:ViewerImage x:Name="ImageViewer" ImageSource="{Binding CurrentImage}" PreserveViewportOnFrameChange="{Binding PreserveViewportOnFrameChange}"
                                   IsFullScreen="{Binding IsFullScreen, ElementName=ViewerRoot}" TextRegions="{Binding OcrResult.Lines}"
-                                  CopyTextCommand="{Binding CopyTextCommand}" />
+                                  CopyTextCommand="{Binding CopyTextCommand}" ContextMenu="{StaticResource ImageContextMenu}"
+                                  ContextMenuOpening="ImageViewer_ContextMenuOpening" />
 
             <Button x:Name="PreviousImageOverlayButton" Style="{StaticResource EdgeNavigationButton}" HorizontalAlignment="Left"
                     Content="&#xE76B;" Command="{Binding PreviousImageCommand}" ToolTip="前の画像（←）" AutomationProperties.Name="前の画像" />

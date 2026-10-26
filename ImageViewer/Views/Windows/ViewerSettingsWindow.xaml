@@ -20,6 +20,52 @@
                 <Setter Property="TextWrapping" Value="Wrap" />
                 <Setter Property="Foreground" Value="{DynamicResource SecondaryText}" />
             </Style>
+            <!-- 見出しと「？」を並べる行。 -->
+            <Style x:Key="SectionHeaderRow" TargetType="StackPanel">
+                <Setter Property="Orientation" Value="Horizontal" />
+                <Setter Property="Margin" Value="0,0,0,12" />
+            </Style>
+            <!--
+                説明を表示する「？」。マウスを重ねるか、Tab キーやクリックで移ると、ToolTip の説明を表示します。
+                項目のチェックボックスが無効でも、理由を読めるように「？」は有効のままにします。
+            -->
+            <Style x:Key="HelpBadge" TargetType="ContentControl">
+                <Setter Property="Focusable" Value="True" />
+                <Setter Property="IsTabStop" Value="True" />
+                <Setter Property="Margin" Value="6,0,0,0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Cursor" Value="Help" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+                <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+                <Setter Property="ToolTipService.ShowDuration" Value="600000" />
+                <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+                <Setter Property="AutomationProperties.Name" Value="説明" />
+                <EventSetter Event="Loaded" Handler="HelpBadge_Loaded" />
+                <EventSetter Event="GotKeyboardFocus" Handler="HelpBadge_GotKeyboardFocus" />
+                <EventSetter Event="LostKeyboardFocus" Handler="HelpBadge_LostKeyboardFocus" />
+                <EventSetter Event="MouseLeftButtonDown" Handler="HelpBadge_MouseLeftButtonDown" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentControl">
+                            <Grid Width="20" Height="20" Background="Transparent">
+                                <Ellipse x:Name="Ring" Stroke="{DynamicResource SecondaryText}" StrokeThickness="1.2" />
+                                <TextBlock x:Name="Mark" Text="?" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SecondaryText}" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource PrimaryText}" />
+                                    <Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource PrimaryText}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource PrimaryText}" />
+                                    <Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource PrimaryText}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <!-- 設定項目をまとめるカード。 -->
             <Style x:Key="Card" TargetType="Border">
                 <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
@@ -54,28 +100,74 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="起動時の動作" Style="{StaticResource SectionHeader}" />
-                    <CheckBox Content="前回表示していた画像を開く" IsChecked="{Binding RestoreLastImage}" MinHeight="36" VerticalContentAlignment="Center" />
-                    <TextBlock Margin="32,8,0,0" Style="{StaticResource Description}"
-                               Text="初期設定はオフです。オンにすると、次回の起動時に最後に見ていた画像を表示します。画像を指定して起動した場合は、指定した画像を開きます。" />
+                    <StackPanel Orientation="Horizontal">
+                        <CheckBox x:Name="RestoreLastImageCheckBox" Content="前回表示していた画像を開く" IsChecked="{Binding RestoreLastImage}" MinHeight="36" VerticalContentAlignment="Center" />
+                        <ContentControl Style="{StaticResource HelpBadge}"
+                                        ToolTip="オンにすると、次回の起動時に最後に見ていた画像を表示します。画像を指定して起動した場合は、指定した画像を開きます。初期設定はオフです。" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Text="アニメーション WebP / GIF" Style="{StaticResource SectionHeader}" />
+                    <StackPanel Style="{StaticResource SectionHeaderRow}">
+                        <TextBlock Text="アニメーション WebP / GIF" Style="{StaticResource SectionHeader}" Margin="0" />
+                        <ContentControl Style="{StaticResource HelpBadge}"
+                                        ToolTip="WebP と GIF のアニメーションの表示方法です。再生中は、画面下の再生バーで一時停止やコマ送りができます。設定はすぐに反映され、次回の起動時にも引き継がれます。初期設定は再生です。" />
+                    </StackPanel>
                     <!-- 共通の親でグループ化し、閉じた設定画面のボタンとは干渉させません。 -->
                     <RadioButton x:Name="AnimationPlaybackRadioButton" Content="アニメーションを再生する" IsChecked="{Binding PlayAnimations, Mode=TwoWay}"
                                  MinHeight="36" VerticalContentAlignment="Center" AutomationProperties.Name="アニメーション WebP と GIF を再生する" />
                     <RadioButton x:Name="AnimationFirstFrameRadioButton" Content="先頭フレームを静止画として表示する" IsChecked="{Binding ShowAnimationFirstFrame, Mode=TwoWay}"
                                  MinHeight="36" VerticalContentAlignment="Center" AutomationProperties.Name="アニメーション WebP と GIF の先頭フレームを静止画として表示する" />
-                    <TextBlock Text="初期設定は再生です。設定はすぐに反映され、次回の起動時にも引き継がれます。再生バーで一時停止やコマ送りもできます。"
-                               Style="{StaticResource Description}" Margin="32,8,0,0" />
+                </StackPanel>
+            </Border>
+            <Border x:Name="FileOperationSettingsCard" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="回転と削除" Style="{StaticResource SectionHeader}" />
+                    <StackPanel Orientation="Horizontal">
+                        <CheckBox x:Name="SaveOrientationCheckBox" Content="回転・反転を画像ファイルに上書き保存する" IsChecked="{Binding SaveOrientationToFile}"
+                                  MinHeight="36" VerticalContentAlignment="Center" />
+                        <ContentControl x:Name="SaveOrientationHelp" Style="{StaticResource HelpBadge}"
+                                        ToolTip="オンにすると、回転・反転するたびに画像ファイルへ自動で保存します。JPEG は画質を落とさず、EXIF の向きの情報だけを書き換えます（EXIF の向きを無視するアプリでは、元の向きで表示されます）。PNG・BMP・GIF・TIFF・可逆圧縮の WebP は、画素を劣化なしで保存し直し、メタデータを引き継ぎます。初期設定はオフで、表示だけを回転します。" />
+                    </StackPanel>
+                    <!-- 上書き保存がオンのときだけ選べる、保存し直す範囲の設定。 -->
+                    <StackPanel Margin="28,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <CheckBox x:Name="SaveLossyWebPCheckBox" Content="非可逆圧縮の WebP も保存する" IsChecked="{Binding SaveLossyWebP}"
+                                      IsEnabled="{Binding SaveOrientationToFile}" MinHeight="36" VerticalContentAlignment="Center" />
+                            <ContentControl Style="{StaticResource HelpBadge}"
+                                            ToolTip="非可逆圧縮の WebP も、品質 90 で保存し直します。保存するたびに画質が少し落ちます。EXIF などのメタデータは引き継ぎます。初期設定はオフです。" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <CheckBox x:Name="SaveAnimationsCheckBox" Content="アニメーションも全フレームを回転して保存する" IsChecked="{Binding SaveAnimations}"
+                                      IsEnabled="{Binding SaveOrientationToFile}" MinHeight="36" VerticalContentAlignment="Center" />
+                            <ContentControl Style="{StaticResource HelpBadge}"
+                                            ToolTip="GIF・アニメーション PNG・アニメーション WebP の全フレームを回転して保存します。GIF と PNG は劣化しません。WebP は各フレームを画像全体の大きさで保存し直すため、ファイルが大きくなり、保存に時間がかかることがあります。非可逆圧縮の WebP は、上の設定もオンのときだけ保存します。初期設定はオフです。" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <CheckBox x:Name="SaveWithoutMetadataCheckBox" Content="メタデータを保てない形式も保存する" IsChecked="{Binding SaveWithoutMetadata}"
+                                      IsEnabled="{Binding SaveOrientationToFile}" MinHeight="36" VerticalContentAlignment="Center" />
+                            <ContentControl Style="{StaticResource HelpBadge}"
+                                            ToolTip="PNM・PFM・Sun Raster・Radiance HDR など、メタデータを引き継げない形式も、画素を劣化なしで保存し直します。JPEG 2000 は保存できません。TIFF でメタデータを写せなかった場合も、メタデータなしで保存します。初期設定はオフです。" />
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <CheckBox x:Name="ConfirmDeleteCheckBox" Content="ごみ箱へ移動する前に確認する" IsChecked="{Binding ConfirmBeforeDelete}"
+                                  MinHeight="36" VerticalContentAlignment="Center" />
+                        <ContentControl Style="{StaticResource HelpBadge}"
+                                        ToolTip="Delete キーやメニューで、表示中の画像をごみ箱へ移動する前に確認します。移動した後は、次の画像を表示します。初期設定はオンです。" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
             <Border x:Name="OcrSettingsCard" Style="{StaticResource Card}">
                 <StackPanel DataContext="{Binding Ocr}">
-                    <TextBlock Text="文字認識（OCR）" Style="{StaticResource SectionHeader}" />
+                    <StackPanel Style="{StaticResource SectionHeaderRow}">
+                        <TextBlock Text="文字認識（OCR）" Style="{StaticResource SectionHeader}" Margin="0" />
+                        <ContentControl Style="{StaticResource HelpBadge}"
+                                        ToolTip="画像の文字を読み取り、選択・コピーできます。ダウンロードしない限り、文字認識のための通信は行いません。ONNX Runtime（MIT License）と DirectML（Microsoft のライセンス条項）は NuGet.org から、文字認識モデル PP-OCRv6 small（Apache License 2.0、RapidOCR による ONNX 変換）は ModelScope から取得し、SHA-256 で照合してから保存します。" />
+                    </StackPanel>
                     <TextBlock Style="{StaticResource Description}">
-                        <Run Text="画像の文字を読み取り、選択・コピーできます。使うには追加のファイル（ダウンロード" /><Run Text="{Binding DownloadSizeText, Mode=OneWay}" /><Run Text="、保存後" /><Run Text="{Binding InstalledSizeText, Mode=OneWay}" /><Run Text="）が必要です。ダウンロードしない限り、文字認識のための通信は行いません。" />
+                        <Run Text="追加のファイルが必要です（ダウンロード" /><Run Text="{Binding DownloadSizeText, Mode=OneWay}" /><Run Text="、保存後" /><Run Text="{Binding InstalledSizeText, Mode=OneWay}" /><Run Text="）。NuGet.org と ModelScope から取得します。" />
                     </TextBlock>
                     <Grid Margin="0,12,0,0">
                         <Grid.ColumnDefinitions>
@@ -145,22 +237,22 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBlock Style="{StaticResource Description}" Margin="0,12,0,0"
-                               Text="ONNX Runtime（MIT License）と DirectML（Microsoft のライセンス条項）は NuGet.org から、文字認識モデル PP-OCRv6 small（Apache License 2.0、RapidOCR による ONNX 変換）は ModelScope から取得します。取得したファイルは SHA-256 で照合してから保存します。" />
-                    <TextBlock Style="{StaticResource Description}" Margin="0,6,0,0" Text="{Binding InstallDirectory, StringFormat=保存先: {0}}" />
+                    <TextBlock Style="{StaticResource Description}" Margin="0,8,0,0" Text="{Binding InstallDirectory, StringFormat=保存先: {0}}" />
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource Card}" Margin="0">
                 <StackPanel>
-                    <TextBlock Text="ファイルの関連付け" Style="{StaticResource SectionHeader}" />
+                    <StackPanel Style="{StaticResource SectionHeaderRow}">
+                        <TextBlock Text="ファイルの関連付け" Style="{StaticResource SectionHeader}" Margin="0" />
+                        <ContentControl Style="{StaticResource HelpBadge}"
+                                        ToolTip="インストーラー版を導入すると、対応する画像形式で Image Viewer を選べます。Windows の設定で、使いたい形式を選んでください。" />
+                    </StackPanel>
                     <Button Style="{StaticResource SecondaryButton}" Click="DefaultApps_Click" HorizontalAlignment="Left">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE8A7;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" />
                             <TextBlock Text="Windowsの既定のアプリを開く" Margin="8,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <TextBlock Text="インストーラー版を導入すると、対応画像形式でImage Viewerを選べます。Windowsの設定で使いたい形式を選んでください。"
-                               Style="{StaticResource Description}" Margin="0,12,0,0" />
                 </StackPanel>
             </Border>
         </StackPanel>

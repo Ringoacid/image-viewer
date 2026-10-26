@@ -411,7 +411,7 @@ public static class ViewerUiChecks
             window.Show();
             await WaitAsync(() => window.IsLoaded, "settings window did not load");
             await LayoutAsync(window);
-            var checkbox = Descendants<CheckBox>(window).Single();
+            var checkbox = (CheckBox)window.FindName("RestoreLastImageCheckBox");
             Check(checkbox.IsChecked == false, "restore setting starts off");
             SaveVisual(window, Path.Combine(outputDirectory, "viewer-settings.png"));
             checkbox.IsChecked = true;

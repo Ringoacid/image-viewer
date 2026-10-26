@@ -56,6 +56,14 @@ System32にも古い`DirectML.dll`があります。`OcrNativeLibrary`は、ONNX
 
 画像の上での文字選択は、CTCで各文字が続いた時刻の中央を文字の位置として使います（`OcrTextLine.GlyphCenters`）。座標と文字列の位置の対応は`OcrTextLayout`にまとめています。ViewerChecksはネットワークに出ず、文字認識のファイルは設定ファイルと同じフォルダーの`ocr`に置きます。
 
+## 回転の保存とごみ箱
+
+表示中の向きは`ImageOrientation`で表し、先に左右反転してから時計回りに回転します。JPEGの保存は画素を再圧縮せず、EXIFのOrientationだけを書き換えます（`ImageFileOrientation`）。OpenCVもこの向きを適用して表示するため、保存後に開き直しても見た目は変わりません。PNGはWICで保存し直し、元のファイルの補助チャンクを引き継ぎます。TIFFはWICでメタデータを写し、読み直して構造以外の項目がすべて残っているかを確かめます（`FindMissingMetadata`）。GIFとAPNGは画素の値をそのまま並べ替え、LZWとPNGのフィルターは自前で処理します。WebPはSkiaSharpで保存し直し、アニメーションは1フレームずつ合成して書き出します。OpenCVはメタデータを書き出さず、JPEG 2000とEXRは書き出せません。
+
+保存するかどうかは`OrientationSaveOptions`で決め、設定により保存しなかった場合は`OrientationSaveSkippedException`で理由を返します。形式ごとの保存は`tests/ViewerChecks/FileActionChecks.Formats.cs`で、アプリとは別に組み立てたファイルと比べて確認します。
+
+`ViewerViewModel.ConfirmDeletion`と`MoveToRecycleBin`は、検証で必ず差し替えてください。差し替えないと確認のダイアログで止まるか、利用者のごみ箱にファイルが送られます。`ViewerWindow`のコンストラクターが確認のダイアログを設定し直すため、検証ではウィンドウを作った後に差し替えます。
+
 ## Windowsの画像関連付け
 
 「プログラムから開く」の候補登録と、既定のアプリの変更は別の処理です。新しい関連付け保護が有効なWindowsでは、UserChoiceのハッシュ登録だけでは変更できず、Windows設定画面の自動操作を使います。
