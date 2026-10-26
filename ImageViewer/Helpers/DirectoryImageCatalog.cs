@@ -32,6 +32,12 @@ public static class DirectoryImageCatalog
         return paths.OrderBy(path => ranks.TryGetValue(path, out int rank) ? rank : int.MaxValue).ToArray();
     }
 
+    /// <summary>
+    /// 検索結果やライブラリのように複数のフォルダーにまたがる窓の項目から、対応する画像だけを表示順のまま返します。
+    /// </summary>
+    public static string[] FromView(IReadOnlyList<string> viewOrder) =>
+        viewOrder.Where(IsSupported).Select(Path.GetFullPath).ToArray();
+
     private sealed class NaturalFileNameComparer : IComparer<string>
     {
         public static readonly NaturalFileNameComparer Instance = new();

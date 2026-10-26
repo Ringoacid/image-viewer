@@ -244,7 +244,7 @@ internal static class Program
             vm.ReadExplorerOrder = (directory, selected) =>
             {
                 request = (directory, selected);
-                return Task.FromResult<IReadOnlyList<string>?>([fixture.Image10, fixture.Image1, fixture.Image2]);
+                return Task.FromResult<ExplorerViewItems?>(new([fixture.Image10, fixture.Image1, fixture.Image2], IsFolder: true));
             };
             await vm.OpenPathAsync(fixture.Image1);
             Assert(request is { } r && string.Equals(r.Directory, fixture.ImageDirectory, StringComparison.OrdinalIgnoreCase)
@@ -260,6 +260,35 @@ internal static class Program
             await vm.OpenPathAsync(fixture.ImageDirectory);
             Assert(request is { Selected: null }, "Opening a folder must not prefer a selected file.");
             AssertImage(vm, fixture.Image10, "1 / 3");
+            vm.Close();
+        });
+
+        await CheckAsync("navigation follows Explorer search results across folders", async fixture =>
+        {
+            // 検索結果には、別のフォルダーにある同じ名前のファイルや、画像以外のファイルも並びます。
+            string otherDirectory = Path.Combine(fixture.RootDirectory, "検索 フォルダー");
+            Directory.CreateDirectory(otherDirectory);
+            string sameName = Path.Combine(otherDirectory, Path.GetFileName(fixture.Image1));
+            File.Copy(fixture.Image1, sameName);
+            string[] results = [sameName, Path.Combine(otherDirectory, "note.txt"), fixture.Image1, fixture.Image10];
+            var vm = new ViewerViewModel(fixture.CreateStore());
+            vm.ReadExplorerOrder = (directory, selected) => Task.FromResult<ExplorerViewItems?>(
+                selected is null ? null : new(results, IsFolder: false));
+            await vm.OpenPathAsync(fixture.Image1);
+            AssertImage(vm, fixture.Image1, "2 / 3");
+            await vm.NextImageCommand.ExecuteAsync(null);
+            AssertImage(vm, fixture.Image10, "3 / 3");
+            await vm.NextImageCommand.ExecuteAsync(null);
+            AssertImage(vm, sameName, "1 / 3");
+            AssertPath(otherDirectory, vm.FolderPath, "The folder must follow the image shown from the search results.");
+            await vm.PreviousImageCommand.ExecuteAsync(null);
+            AssertImage(vm, fixture.Image10, "3 / 3");
+
+            // 検索結果に開いたファイルがなければ、フォルダーの画像で切り替えます。
+            await vm.OpenPathAsync(fixture.Image2);
+            AssertImage(vm, fixture.Image2, "2 / 3");
+            await vm.OpenPathAsync(fixture.ImageDirectory);
+            AssertImage(vm, fixture.Image1, "1 / 3");
             vm.Close();
         });
 

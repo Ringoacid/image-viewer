@@ -121,9 +121,10 @@ public partial class ViewerViewModel : ObservableObject
 
     /// <summary>
     /// フォルダーを表示しているエクスプローラーの並び順を読みます。引数はフォルダーと開いたファイルです。
+    /// 開いたファイルを検索結果で選んでいる場合は、その検索結果を返します。
     /// 該当する窓がなければ null を返し、ファイル名の自然順で切り替えます。並び順の検証では、固定の順序を返す処理に差し替えます。
     /// </summary>
-    internal Func<string, string?, Task<IReadOnlyList<string>?>> ReadExplorerOrder { get; set; } = ExplorerViewOrder.ReadAsync;
+    internal Func<string, string?, Task<ExplorerViewItems?>> ReadExplorerOrder { get; set; } = ExplorerViewOrder.ReadAsync;
 
     internal static string DeletionQuestion(string name) => $"「{name}」をごみ箱へ移動しますか？";
 
@@ -353,8 +354,11 @@ public partial class ViewerViewModel : ObservableObject
             string directory = isDirectory ? fullPath : Path.GetDirectoryName(fullPath)!;
             // エクスプローラーで並べ替えた順に切り替えられるよう、フォルダーの列挙と並行して表示順を読みます。
             var catalog = Task.Run(() => DirectoryImageCatalog.Read(directory));
-            var viewOrder = ReadExplorerOrder(directory, isDirectory ? null : fullPath);
-            var paths = DirectoryImageCatalog.ApplyViewOrder(await catalog, await viewOrder);
+            var view = await ReadExplorerOrder(directory, isDirectory ? null : fullPath);
+            // 検索結果から開いた場合は、フォルダーの画像ではなく検索結果の順に切り替えます。
+            string[]? found = view is { IsFolder: false } ? DirectoryImageCatalog.FromView(view.Paths) : null;
+            var paths = found is not null && found.Contains(fullPath, StringComparer.OrdinalIgnoreCase) ? found
+                : DirectoryImageCatalog.ApplyViewOrder(await catalog, view?.IsFolder == true ? view.Paths : null);
             if (isClosed) return;
             if (paths.Length == 0)
             {
@@ -461,7 +465,7 @@ public partial class ViewerViewModel : ObservableObject
                 return;
             }
             ClearCurrentImage();
-            StatusMessage = count == 0 ? $"{deleted} このフォルダーに他の画像はありません。"
+            StatusMessage = count == 0 ? $"{deleted} 他の画像はありません。"
                 : $"{deleted} 他に読み込める画像がありません。 {firstError}";
         }
         finally { IsBusy = false; }

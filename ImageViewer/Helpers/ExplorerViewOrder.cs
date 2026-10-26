@@ -4,6 +4,12 @@ using System.Runtime.InteropServices;
 namespace ImageViewer.Helpers;
 
 /// <summary>
+/// エクスプローラーの窓に表示されている項目のパスです。<see cref="IsFolder"/> が false のときは、
+/// 検索結果やライブラリのように、複数のフォルダーの項目を並べた窓から読んでいます。
+/// </summary>
+internal sealed record ExplorerViewItems(IReadOnlyList<string> Paths, bool IsFolder);
+
+/// <summary>
 /// 同じフォルダーを表示しているエクスプローラーの窓から、表示されている順にファイルのパスを取得します。
 /// 並べ替えやグループ化は、エクスプローラーで見えている順のまま返します。
 /// </summary>
@@ -20,10 +26,11 @@ internal static class ExplorerViewOrder
     /// <summary>
     /// <paramref name="directory"/> を表示している窓の並び順を返します。該当する窓がない場合や、
     /// エクスプローラーが応答しない場合は null を返します。<paramref name="selectedFile"/> を選択している窓を優先します。
+    /// 検索結果のようにフォルダー以外を表示している窓は、<paramref name="selectedFile"/> を選択しているときだけ使います。
     /// </summary>
-    public static Task<IReadOnlyList<string>?> ReadAsync(string directory, string? selectedFile)
+    public static Task<ExplorerViewItems?> ReadAsync(string directory, string? selectedFile)
     {
-        var completion = new TaskCompletionSource<IReadOnlyList<string>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<ExplorerViewItems?>(TaskCreationOptions.RunContinuationsAsynchronously);
         // シェルの窓は STA から扱います。エクスプローラーが固まっても呼び出し元を待たせないよう、専用のスレッドで読みます。
         var thread = new Thread(() =>
         {
@@ -35,20 +42,20 @@ internal static class ExplorerViewOrder
         thread.Start();
         return WaitAsync(completion.Task);
 
-        static async Task<IReadOnlyList<string>?> WaitAsync(Task<IReadOnlyList<string>?> task)
+        static async Task<ExplorerViewItems?> WaitAsync(Task<ExplorerViewItems?> task)
         {
             try { return await task.WaitAsync(Timeout); }
             catch (TimeoutException) { return null; }
         }
     }
 
-    private static IReadOnlyList<string>? Read(string directory, string? selectedFile)
+    private static ExplorerViewItems? Read(string directory, string? selectedFile)
     {
         string target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         string? selectedName = selectedFile is null ? null : Path.GetFileName(selectedFile);
         var type = Type.GetTypeFromCLSID(ShellWindowsClassId, throwOnError: true)!;
         var windows = (IShellWindows)Activator.CreateInstance(type)!;
-        IReadOnlyList<string>? fallback = null;
+        ExplorerViewItems? fallback = null;
         try
         {
             int count = windows.Count;
@@ -64,12 +71,18 @@ internal static class ExplorerViewOrder
                     {
                         string? path = GetFileSystemPath(folder);
                         if (path is null || !string.Equals(Path.TrimEndingDirectorySeparator(path), target, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // 検索結果では別のフォルダーに同じ名前のファイルがあるため、選択はフルパスで比べます。
+                            if (selectedFile is not null && ReadPaths(view, folder, ItemsSelection)
+                                .Any(item => string.Equals(item, selectedFile, StringComparison.OrdinalIgnoreCase)))
+                                return new(ReadPaths(view, folder, ItemsAllView | ItemsViewOrder), IsFolder: false);
                             continue;
+                        }
                         // 同じフォルダーの窓やタブが複数あるときは、開いたファイルを選んでいる窓を使います。
                         bool selected = selectedName is not null && ReadPaths(view, folder, ItemsSelection)
                             .Any(item => string.Equals(Path.GetFileName(item), selectedName, StringComparison.OrdinalIgnoreCase));
                         if (!selected && fallback is not null) continue;
-                        var paths = ReadPaths(view, folder, ItemsAllView | ItemsViewOrder);
+                        var paths = new ExplorerViewItems(ReadPaths(view, folder, ItemsAllView | ItemsViewOrder), IsFolder: true);
                         if (selected || selectedName is null) return paths;
                         fallback = paths;
                     }
