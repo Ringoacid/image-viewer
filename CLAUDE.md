@@ -38,6 +38,10 @@ OpenCVに日本語パスをそのまま渡すと、画像を読み込めない�
 
 OpenCVは`ImreadModes.Unchanged`で読むとEXIFの向きを無視し、それ以外のモードではアルファチャンネルを読み込みません。そのため`OpenCvWpfHelper.GetReadMode`では、アルファチャンネルを持たないJPEGだけを、向きを適用するモードで読みます。
 
+## フォルダー内の並び順
+
+前後の画像の順は、同じフォルダーを表示しているエクスプローラーの窓から読みます（`ExplorerViewOrder`）。シェルの窓はSTAから扱う必要があるため専用のスレッドで読み、2秒で応答がなければファイル名の自然順に戻します。1万ファイルで約0.2秒かかり、フォルダーの列挙と並行して読みます。合成は`DirectoryImageCatalog.ApplyViewOrder`で行います。並び順の検証だけが`ViewerViewModel.ReadExplorerOrder`を差し替え、ほかの検証は一時フォルダーを表示する窓がないため自然順になります。
+
 ## 配布物から外すファイル
 
 `Directory.Build.targets`で、`libSkiaSharp.pdb`と`opencv_videoio_ffmpeg*.dll`を出力から外しています。どちらも静止画の読み込みには使われません。検証プロジェクトも同じ構成で実行するよう、リポジトリ全体に適用しています。

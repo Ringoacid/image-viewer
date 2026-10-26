@@ -223,6 +223,46 @@ internal static class Program
             vm.Close();
         });
 
+        await CheckAsync("Explorer view order merges into the folder catalog", fixture =>
+        {
+            string[] catalog = DirectoryImageCatalog.Read(fixture.ImageDirectory);
+            string text = Path.Combine(fixture.ImageDirectory, "note.txt");
+            string folder = Path.Combine(fixture.ImageDirectory, "sub");
+            // 画像以外は除き、エクスプローラーに出ていない画像は自然順で末尾に置きます。大文字小文字の違いも同じファイルとして扱います。
+            string[] merged = DirectoryImageCatalog.ApplyViewOrder(catalog, [folder, fixture.Image10.ToUpperInvariant(), text]);
+            Assert(merged.SequenceEqual([fixture.Image10, fixture.Image1, fixture.Image2], StringComparer.Ordinal),
+                $"Unexpected merged order: {string.Join(", ", merged.Select(Path.GetFileName))}");
+            Assert(ReferenceEquals(catalog, DirectoryImageCatalog.ApplyViewOrder(catalog, null)), "A missing view must keep the natural order.");
+            Assert(DirectoryImageCatalog.ApplyViewOrder(catalog, []).SequenceEqual(catalog), "An empty view must keep the natural order.");
+            return Task.CompletedTask;
+        });
+
+        await CheckAsync("navigation follows the Explorer view order", async fixture =>
+        {
+            var vm = new ViewerViewModel(fixture.CreateStore());
+            (string Directory, string? Selected)? request = null;
+            vm.ReadExplorerOrder = (directory, selected) =>
+            {
+                request = (directory, selected);
+                return Task.FromResult<IReadOnlyList<string>?>([fixture.Image10, fixture.Image1, fixture.Image2]);
+            };
+            await vm.OpenPathAsync(fixture.Image1);
+            Assert(request is { } r && string.Equals(r.Directory, fixture.ImageDirectory, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(r.Selected, fixture.Image1, StringComparison.OrdinalIgnoreCase),
+                "The Explorer order must be read for the opened file's folder.");
+            AssertImage(vm, fixture.Image1, "2 / 3");
+            await vm.NextImageCommand.ExecuteAsync(null);
+            AssertImage(vm, fixture.Image2, "3 / 3");
+            await vm.NextImageCommand.ExecuteAsync(null);
+            AssertImage(vm, fixture.Image10, "1 / 3");
+            await vm.PreviousImageCommand.ExecuteAsync(null);
+            AssertImage(vm, fixture.Image2, "3 / 3");
+            await vm.OpenPathAsync(fixture.ImageDirectory);
+            Assert(request is { Selected: null }, "Opening a folder must not prefer a selected file.");
+            AssertImage(vm, fixture.Image10, "1 / 3");
+            vm.Close();
+        });
+
         await CheckAsync("navigation wraps at both ends", async fixture =>
         {
             var vm = new ViewerViewModel(fixture.CreateStore());

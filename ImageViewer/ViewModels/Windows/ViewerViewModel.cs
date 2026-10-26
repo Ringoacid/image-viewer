@@ -119,6 +119,12 @@ public partial class ViewerViewModel : ObservableObject
     /// <summary>ごみ箱へ移動する処理。取り消した場合は false を返します。検証では差し替えて、利用者のごみ箱に送りません。</summary>
     internal Func<string, bool> MoveToRecycleBin { get; set; }
 
+    /// <summary>
+    /// フォルダーを表示しているエクスプローラーの並び順を読みます。引数はフォルダーと開いたファイルです。
+    /// 該当する窓がなければ null を返し、ファイル名の自然順で切り替えます。並び順の検証では、固定の順序を返す処理に差し替えます。
+    /// </summary>
+    internal Func<string, string?, Task<IReadOnlyList<string>?>> ReadExplorerOrder { get; set; } = ExplorerViewOrder.ReadAsync;
+
     internal static string DeletionQuestion(string name) => $"「{name}」をごみ箱へ移動しますか？";
 
     public bool HasImage => CurrentImage is not null;
@@ -345,7 +351,10 @@ public partial class ViewerViewModel : ObservableObject
             if (!isDirectory && (!File.Exists(fullPath) || !DirectoryImageCatalog.IsSupported(fullPath)))
                 throw new IOException("対応する画像ファイルが見つかりません。");
             string directory = isDirectory ? fullPath : Path.GetDirectoryName(fullPath)!;
-            var paths = await Task.Run(() => DirectoryImageCatalog.Read(directory));
+            // エクスプローラーで並べ替えた順に切り替えられるよう、フォルダーの列挙と並行して表示順を読みます。
+            var catalog = Task.Run(() => DirectoryImageCatalog.Read(directory));
+            var viewOrder = ReadExplorerOrder(directory, isDirectory ? null : fullPath);
+            var paths = DirectoryImageCatalog.ApplyViewOrder(await catalog, await viewOrder);
             if (isClosed) return;
             if (paths.Length == 0)
             {
