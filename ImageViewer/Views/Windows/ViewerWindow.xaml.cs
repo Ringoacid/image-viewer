@@ -27,6 +27,8 @@ public partial class ViewerWindow : Window
     private Point? lastPointerPosition;
     private bool pointerMovedOverControls;
     private bool keyboardIsLastInput;
+    // 再生バーのつまみへキーボードで移ったか。マウスで操作してフォーカスが移った場合は、←/→ を画像の切り替えに使います。
+    private bool seekSliderFocusedByKeyboard;
 
     private static readonly DependencyPropertyKey IsFullScreenPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(IsFullScreen), typeof(bool), typeof(ViewerWindow), new PropertyMetadata(false));
@@ -54,6 +56,7 @@ public partial class ViewerWindow : Window
         AddHandler(Mouse.MouseUpEvent, new MouseButtonEventHandler((_, _) => RestartCursorTimer()), handledEventsToo: true);
         AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => RestartCursorTimer()), handledEventsToo: true);
         AddHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => keyboardIsLastInput = false), handledEventsToo: true);
+        AnimationSeekSlider.GotKeyboardFocus += (_, _) => seekSliderFocusedByKeyboard = keyboardIsLastInput;
         cursorTimer.Tick += (_, _) =>
         {
             if (!IsFullScreen) cursorTimer.Stop();
@@ -116,6 +119,16 @@ public partial class ViewerWindow : Window
             e.Handled = true;
             return;
         }
+        // Shift＋←/→ は、再生バーのつまみにフォーカスがあるかどうかにかかわらず、再生位置を 1 秒動かします。
+        if ((e.Key is Key.Left or Key.Right) && Keyboard.Modifiers == ModifierKeys.Shift && ViewModel.HasAnimation
+            && Keyboard.FocusedElement is not TextBoxBase)
+        {
+            var seek = e.Key == Key.Left ? ViewModel.SeekBackwardCommand : ViewModel.SeekForwardCommand;
+            if (seek.CanExecute(null)) seek.Execute(null);
+            RestartCursorTimer();
+            e.Handled = true;
+            return;
+        }
         if (Keyboard.Modifiers != ModifierKeys.None) return;
         if (e.Key == Key.F11)
         {
@@ -146,6 +159,7 @@ public partial class ViewerWindow : Window
         if (Keyboard.FocusedElement is TextBoxBase) return;
         if (ViewModel.HasAnimation)
         {
+            bool sliderUsesKeys = AnimationSeekSlider.IsKeyboardFocusWithin && seekSliderFocusedByKeyboard;
             // ボタン上の Space は、フォーカス中のボタンを実行する標準操作を優先します。
             if (e.Key == Key.Space && Keyboard.FocusedElement is not ButtonBase)
             {
@@ -154,15 +168,15 @@ public partial class ViewerWindow : Window
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.Home && !AnimationSeekSlider.IsKeyboardFocusWithin)
+            if (e.Key == Key.Home && !sliderUsesKeys)
             {
                 if (ViewModel.StopAnimationCommand.CanExecute(null)) ViewModel.StopAnimationCommand.Execute(null);
                 RestartCursorTimer();
                 e.Handled = true;
                 return;
             }
-            // スライダーの矢印・Home・End キーは再生位置の調整に使います。
-            if (AnimationSeekSlider.IsKeyboardFocusWithin && e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+            // Tab で移ったスライダーでは、矢印・Home・End キーを再生位置の調整に使います。
+            if (sliderUsesKeys && e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)
             {
                 RestartCursorTimer();
                 return;
@@ -232,6 +246,8 @@ public partial class ViewerWindow : Window
     private void FullScreen_Click(object sender, RoutedEventArgs e) => ToggleFullScreen();
     private void AnimationSeekSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        // キーボードで移った後にマウスで操作した場合も、←/→ を画像の切り替えに戻します。
+        seekSliderFocusedByKeyboard = false;
         // 同じ位置からドラッグを始めても、その時点で再生を止めます。
         if (ViewModel.IsPlaying && ViewModel.TogglePlaybackCommand.CanExecute(null)) ViewModel.TogglePlaybackCommand.Execute(null);
         RestartCursorTimer();

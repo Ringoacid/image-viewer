@@ -506,7 +506,7 @@
                         Value="{Binding AnimationPositionMilliseconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                         SmallChange="10" LargeChange="1000" IsMoveToPointEnabled="True" MinHeight="36" VerticalAlignment="Center" Margin="12,0"
                         PreviewMouseLeftButtonDown="AnimationSeekSlider_PreviewMouseLeftButtonDown"
-                        ToolTip="再生位置を変更（一時停止します）。← / → で微調整、Home / End で先頭 / 末尾"
+                        ToolTip="再生位置を変更（一時停止します）。Shift＋← / → で 1 秒移動"
                         AutomationProperties.Name="アニメーションの再生位置" AutomationProperties.HelpText="位置を変更すると一時停止します。" />
                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
                     <TextBlock Text="{Binding AnimationTimeText}" FontFamily="Consolas" FontSize="13" Foreground="{DynamicResource PrimaryText}" HorizontalAlignment="Right" />

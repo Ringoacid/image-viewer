@@ -882,6 +882,26 @@ public partial class ViewerViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanControlAnimation))]
     private void NextFrame() => StepFrame(1);
 
+    /// <summary>Shift＋←/→ で再生位置を動かす量です。</summary>
+    internal const double SeekStepMilliseconds = 1000;
+
+    [RelayCommand(CanExecute = nameof(CanControlAnimation))]
+    private void SeekBackward() => SeekBy(-SeekStepMilliseconds);
+
+    [RelayCommand(CanExecute = nameof(CanControlAnimation))]
+    private void SeekForward() => SeekBy(SeekStepMilliseconds);
+
+    /// <summary>再生位置を前後に動かします。フレーム移動と違い、再生中は移動した位置から再生を続けます。</summary>
+    private void SeekBy(double milliseconds)
+    {
+        bool wasPlaying = IsPlaying;
+        PausePlayback();
+        InvalidateFrameRequests();
+        playbackElapsedMilliseconds = Math.Clamp(animationPositionMilliseconds + milliseconds, 0, AnimationDurationMilliseconds);
+        DisplayAnimationPosition(playbackElapsedMilliseconds, animationTimeline!.GetFrameIndex(playbackElapsedMilliseconds));
+        if (wasPlaying) StartPlayback();
+    }
+
     private void StepFrame(int direction)
     {
         PausePlayback();

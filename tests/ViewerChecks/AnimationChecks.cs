@@ -235,6 +235,18 @@ internal static class AnimationChecks
             vm.PreviousFrameCommand.Execute(null);
             vm.PreviousFrameCommand.Execute(null);
             Check(vm.CurrentAnimationFrameIndex == 0 && vm.AnimationPositionMilliseconds == 0, "previous-frame clamps at frame zero");
+
+            vm.SeekForwardCommand.Execute(null);
+            Check(!vm.IsPlaying && vm.CurrentAnimationFrameIndex == 2 && vm.AnimationPositionMilliseconds == vm.AnimationDurationMilliseconds,
+                "seek-forward moves by one second and clamps at the duration");
+            vm.AnimationPositionMilliseconds = 360;
+            vm.SeekBackwardCommand.Execute(null);
+            Check(!vm.IsPlaying && vm.CurrentAnimationFrameIndex == 0 && vm.AnimationPositionMilliseconds == 0,
+                "seek-backward moves by one second and clamps at zero");
+            vm.TogglePlaybackCommand.Execute(null);
+            vm.SeekBackwardCommand.Execute(null);
+            Check(vm.IsPlaying, "seeking during playback keeps playing");
+            vm.TogglePlaybackCommand.Execute(null);
         }
         finally { vm.Close(); }
     }
@@ -503,6 +515,26 @@ internal static class AnimationChecks
             RaiseKey(window, Key.Home);
             Check(!window.ViewModel.IsPlaying && window.ViewModel.CurrentAnimationFrameIndex == 0,
                 "Home stops at the first frame through the window key route");
+
+            // マウスで再生バーを操作してフォーカスが移っても、→ は次の画像へ進みます。
+            window.RaiseEvent(new MouseButtonEventArgs(InputManager.Current.PrimaryMouseDevice, Environment.TickCount, MouseButton.Left)
+            {
+                RoutedEvent = Mouse.PreviewMouseDownEvent,
+            });
+            Check(slider.Focus() && slider.IsKeyboardFocusWithin, "a clicked playback slider receives keyboard focus");
+            RaiseKey(window, Key.Right);
+            await WaitAsync(() => window.ViewModel.CurrentImagePath != fixture.LargeSecondWebP && !window.ViewModel.IsBusy,
+                "Right did not move to the next image after the slider was used with the mouse");
+            await window.ViewModel.OpenPathAsync(fixture.LargeSecondWebP);
+            window.ViewModel.StopAnimationCommand.Execute(null);
+            await LayoutAsync(window);
+            // Tab で再生バーへ移ったときは、→ をスライダーに渡して再生位置の調整に使います。
+            viewer.Focus();
+            RaiseKey(window, Key.Tab, requireHandled: false);
+            Check(slider.Focus() && slider.IsKeyboardFocusWithin, "keyboard navigation can focus the playback slider");
+            Check(!RaiseKey(window, Key.Right, requireHandled: false) && window.ViewModel.CurrentImagePath == fixture.LargeSecondWebP,
+                "Right is left to a playback slider reached with the keyboard");
+            viewer.Focus();
             var originalOpacity = window.Opacity;
             window.Opacity = 0;
             try
@@ -661,7 +693,7 @@ internal static class AnimationChecks
         encoder.Save(stream);
     }
 
-    private static void RaiseKey(Window window, Key key, bool requireHandled = true)
+    private static bool RaiseKey(Window window, Key key, bool requireHandled = true)
     {
         var source = PresentationSource.FromVisual(window) ?? throw new InvalidOperationException("missing window presentation source");
         var args = new KeyEventArgs(InputManager.Current.PrimaryKeyboardDevice, source, 0, key)
@@ -670,6 +702,7 @@ internal static class AnimationChecks
         };
         window.RaiseEvent(args);
         if (requireHandled) Check(args.Handled, $"{key} is handled by the window");
+        return args.Handled;
     }
 
     private static void Near(double actual, double expected, string message)
