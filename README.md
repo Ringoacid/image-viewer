@@ -4,7 +4,7 @@ Windows用の画像ビューアです。
 
 ## 起動
 
-インストーラー版は`ImageViewerSetup_1.4.0.0.exe`を実行してください。ポータブル版は`ImageViewer-win-x64.zip`を展開し、フォルダー内の`ImageViewer.exe`を起動します。どちらも.NETランタイムを同梱しています。Windows 10/11のx64環境に対応しています。
+インストーラー版は`ImageViewerSetup_1.5.1.0.exe`を実行してください。ポータブル版は`ImageViewer-win-x64.zip`を展開し、フォルダー内の`ImageViewer.exe`を起動します。どちらも.NETランタイムを同梱しています。Windows 10/11のx64環境に対応しています。
 
 画像ファイルを`ImageViewer.exe`にドロップするか、Windowsの「プログラムから開く」で指定して起動することもできます。詳しい手順は[HowToInstall.md](HowToInstall.md)を参照してください。
 
