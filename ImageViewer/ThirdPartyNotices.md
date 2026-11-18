@@ -45,7 +45,9 @@ ONNX RuntimeのMITライセンス全文は、配布物の`ThirdPartyLicenses/Onn
 
 - `onnxruntime.dll`：[Microsoft.ML.OnnxRuntime.DirectML 1.24.4](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4)（MIT License）から取り出します。
 - `DirectML.dll`：[Microsoft.AI.DirectML 1.15.4](https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4)（Microsoft Software License Terms for DirectML）から取り出します。
-- `PP-OCRv6_det_small.onnx`、`PP-OCRv6_rec_small.onnx`：PaddleOCRのPP-OCRv6 smallモデル（Apache License 2.0）を、RapidOCRがONNX形式に変換したものです。[ModelScopeのRapidAI/RapidOCR](https://www.modelscope.cn/models/RapidAI/RapidOCR)（v3.9.2）から取得します。
+- `PP-OCRv6_det_*.onnx`、`PP-OCRv6_rec_*.onnx`：PaddleOCRのPP-OCRv6 tiny、small、mediumモデル（Apache License 2.0）を、RapidOCRがONNX形式に変換したものです。[ModelScopeのRapidAI/RapidOCR](https://www.modelscope.cn/models/RapidAI/RapidOCR)から取得します（smallはv3.9.2、tinyとmediumはv3.10.0）。
+- `PaddleOCR-VL-1.6-Q4_K_M.gguf`、`mmproj-Q8_0.gguf`：PaddlePaddleの[PaddleOCR-VL-1.6](https://huggingface.co/PaddlePaddle)（Apache License 2.0）を、コミュニティがGGUF形式に変換して量子化したものです。[Hugging FaceのLunarOilRig/PaddleOCR-VL-1.6-GGUF-Q4](https://huggingface.co/LunarOilRig/PaddleOCR-VL-1.6-GGUF-Q4)から取得します。
+- `llama-cli.exe`などのllama.cppのファイル：[llama.cpp b12503](https://github.com/ggml-org/llama.cpp/releases/tag/b12503)のWindows向けVulkan版（MIT License）から、実行に必要なファイルだけを取り出します。同じZIPに含まれる`libomp.dll`（LLVM OpenMP、Apache License 2.0 with LLVM Exceptions）のライセンスは、取り出した`LICENSE-LLVM-OpenMP`に記載されています。
 
 文字認識の前処理と後処理は、[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)と[RapidOCR](https://github.com/RapidAI/RapidOCR)（いずれもApache License 2.0）の処理を参考にC#で実装しています。
 

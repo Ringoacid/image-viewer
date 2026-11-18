@@ -5,6 +5,9 @@ namespace ImageViewer.Models;
 /// </summary>
 public class ViewerSettings
 {
+    /// <summary>利用する文字認識モデル。</summary>
+    public OcrModelKind OcrModel { get; set; } = OcrModelKind.Small;
+
     public bool RestoreLastImage { get; set; } = false;
 
     public bool PlayAnimations { get; set; } = true;

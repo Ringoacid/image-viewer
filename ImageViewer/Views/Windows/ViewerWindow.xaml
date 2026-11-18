@@ -363,11 +363,31 @@
                 <!-- 未インストール：ダウンロードは、このボタンを押したときだけ行います。 -->
                 <StackPanel x:Name="OcrDownloadPrompt" Grid.Row="1" Margin="0,12,0,0"
                             Visibility="{Binding Ocr.IsNotInstalled, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource PrimaryText}">
-                        <Run Text="画像の文字を読み取るには、追加のファイルを一度だけダウンロードします（" /><Run Text="{Binding Ocr.DownloadSizeText, Mode=OneWay}" /><Run Text="）。" />
-                    </TextBlock>
-                    <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SecondaryText}"
-                               Text="ONNX Runtime と DirectML を NuGet.org から、文字認識モデル PP-OCRv6 small を ModelScope から取得します。設定画面からいつでも削除できます。" />
+                    <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource PrimaryText}"
+                               Text="画像の文字を読み取るには、モデルのファイルを一度だけダウンロードします。" />
+                    <TextBlock Text="モデル" Margin="0,12,0,6" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource PrimaryText}" />
+                    <ComboBox x:Name="OcrPanelModelComboBox" ItemsSource="{Binding Ocr.ModelOptions}" SelectedValuePath="Kind"
+                              SelectedValue="{Binding Ocr.SelectedModel, Mode=TwoWay}" ItemTemplate="{StaticResource OcrModelOptionTemplate}"
+                              IsEnabled="{Binding Ocr.CanChangeModel}" FontSize="13" AutomationProperties.Name="文字認識モデル" />
+                    <!-- 選んだモデルの容量。ラベルと値を揃えて並べます。 -->
+                    <Grid Margin="0,8,0,0" TextElement.FontSize="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="ダウンロード" Foreground="{DynamicResource SecondaryText}" />
+                        <TextBlock Grid.Column="1" Margin="16,0,0,0" Text="{Binding Ocr.DownloadSizeText}"
+                                   FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}" />
+                        <TextBlock Grid.Row="1" Margin="0,2,0,0" Text="保存後の容量" Foreground="{DynamicResource SecondaryText}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Margin="16,2,0,0" Text="{Binding Ocr.InstalledSizeText}"
+                                   FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}" />
+                    </Grid>
+                    <TextBlock Margin="0,12,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SecondaryText}"
+                               Text="PP-OCRv6 は ModelScope と NuGet.org から、PaddleOCR-VL-1.6 は Hugging Face と GitHub から取得します。設定画面からいつでも削除できます。" />
                     <Button x:Name="OcrDownloadButton" Margin="0,16,0,0" HorizontalAlignment="Left"
                             Command="{Binding DownloadOcrCommand}" AutomationProperties.Name="文字認識のファイルをダウンロードする">
                         <Button.Style>

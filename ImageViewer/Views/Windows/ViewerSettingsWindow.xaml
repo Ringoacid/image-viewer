@@ -164,11 +164,30 @@
                     <StackPanel Style="{StaticResource SectionHeaderRow}">
                         <TextBlock Text="文字認識（OCR）" Style="{StaticResource SectionHeader}" Margin="0" />
                         <ContentControl Style="{StaticResource HelpBadge}"
-                                        ToolTip="画像の文字を読み取り、選択・コピーできます。ダウンロードしない限り、文字認識のための通信は行いません。ONNX Runtime（MIT License）と DirectML（Microsoft のライセンス条項）は NuGet.org から、文字認識モデル PP-OCRv6 small（Apache License 2.0、RapidOCR による ONNX 変換）は ModelScope から取得し、SHA-256 で照合してから保存します。" />
+                                        ToolTip="画像の文字を読み取り、選択・コピーできます。ダウンロードしない限り、文字認識のための通信は行いません。PP-OCRv6（Apache License 2.0、RapidOCR による ONNX 変換）は ModelScope から、実行に使う ONNX Runtime（MIT License）と DirectML（Microsoft のライセンス条項）は NuGet.org から取得します。PaddleOCR-VL-1.6（Apache License 2.0）はコミュニティによる 4bit 量子化版（Q4_K_M）を Hugging Face から、実行に使う llama.cpp の Vulkan 版（MIT License）を GitHub から取得します。取得したファイルは SHA-256 で照合してから保存します。" />
                     </StackPanel>
-                    <TextBlock Style="{StaticResource Description}">
-                        <Run Text="追加のファイルが必要です（ダウンロード" /><Run Text="{Binding DownloadSizeText, Mode=OneWay}" /><Run Text="、保存後" /><Run Text="{Binding InstalledSizeText, Mode=OneWay}" /><Run Text="）。NuGet.org と ModelScope から取得します。" />
-                    </TextBlock>
+                    <TextBlock Style="{StaticResource Description}" Text="選んだモデルのファイルを追加でダウンロードして使います。モデルごとに保存し、いつでも削除できます。" />
+                    <TextBlock Text="モデル" FontWeight="SemiBold" Margin="0,12,0,6" Foreground="{DynamicResource PrimaryText}" />
+                    <ComboBox x:Name="OcrModelComboBox" ItemsSource="{Binding ModelOptions}" SelectedValuePath="Kind"
+                              SelectedValue="{Binding SelectedModel, Mode=TwoWay}" ItemTemplate="{StaticResource OcrModelOptionTemplate}"
+                              IsEnabled="{Binding CanChangeModel}" AutomationProperties.Name="文字認識モデル" />
+                    <!-- 選んだモデルの容量。ラベルと値を揃えて並べます。 -->
+                    <Grid Margin="0,8,0,0" TextElement.FontSize="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="ダウンロード" Foreground="{DynamicResource SecondaryText}" />
+                        <TextBlock x:Name="OcrDownloadSizeText" Grid.Column="1" Margin="16,0,0,0" Text="{Binding DownloadSizeText}"
+                                   FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}" />
+                        <TextBlock Grid.Row="1" Margin="0,2,0,0" Text="保存後の容量" Foreground="{DynamicResource SecondaryText}" />
+                        <TextBlock x:Name="OcrInstalledSizeText" Grid.Row="1" Grid.Column="1" Margin="16,2,0,0" Text="{Binding InstalledSizeText}"
+                                   FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}" />
+                    </Grid>
                     <Grid Margin="0,12,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

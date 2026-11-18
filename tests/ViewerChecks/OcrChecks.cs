@@ -37,6 +37,7 @@ internal static class OcrChecks
         yield return Case("OCR panel offers the download without contacting the network", PanelAsync);
         yield return Case("OCR text layout maps glyphs, ranges, and text offsets", LayoutAsync);
         yield return Case("OCR text on the image is selected by click, drag, and the panel", SelectionAsync);
+        yield return Case("OCR models keep small files and PaddleOCR-VL output is parsed", ModelsAsync);
     }
 
     private static (string Name, Func<Task> Run) Case(string name, Func<OcrFixture, Task> run)
@@ -251,6 +252,69 @@ internal static class OcrChecks
         Check(OcrTextLayout.SelectionQuads(lines, new(0, 3), new(1, 1)).Count() == 2
             && !OcrTextLayout.SelectionQuads(lines, new(0, 4), new(1, 0)).Any(), "only lines with selected glyphs are highlighted");
         return Task.CompletedTask;
+    }
+
+    private static Task ModelsAsync(OcrFixture fixture)
+    {
+        // small は 1.5 以前と同じフォルダーとファイル名を使い、導入済みの利用者が取得し直さずに済むようにします。
+        var small = new OcrPackage(fixture.RootDirectory, model: OcrModelKind.Small);
+        Check(small.VersionName == "ppocrv6-small_ort-1.24.4-dml"
+            && Path.GetFileName(small.DetectionModelPath) == "PP-OCRv6_det_small.onnx"
+            && Path.GetFileName(small.RecognitionModelPath) == "PP-OCRv6_rec_small.onnx",
+            "PP-OCRv6 small keeps the folder and file names of earlier versions");
+        var folders = Enum.GetValues<OcrModelKind>().Select(model => new OcrPackage(fixture.RootDirectory, model: model).VersionName);
+        Check(folders.Distinct(StringComparer.OrdinalIgnoreCase).Count() == Enum.GetValues<OcrModelKind>().Length,
+            "every model is stored in its own folder");
+        Check(OcrModelOption.All.Select(option => option.Kind).Order().SequenceEqual(Enum.GetValues<OcrModelKind>().Order()),
+            "every model has an option");
+        Check(OcrModelOption.All.Where(option => option.Badge is not null).Select(option => option.Kind).SequenceEqual([OcrModelKind.Tiny])
+            && OcrModelOption.All.All(option => !option.Name.Contains('（')),
+            "only tiny carries a label, and option names stay short");
+        Check(OcrPackage.GetInstalledBytes(OcrModelKind.PaddleOcrVl16Q4) > OcrPackage.GetDownloadBytes(OcrModelKind.PaddleOcrVl16Q4)
+            && OcrPackage.GetDownloadBytes(OcrModelKind.Tiny) < OcrPackage.GetDownloadBytes(OcrModelKind.Small),
+            "sizes count the extracted llama.cpp files instead of the archive");
+        Check(OcrViewModel.FormatSize(47_000_000) == "約 47 MB" && OcrViewModel.FormatSize(1_250_000_000) == "約 1.3 GB",
+            "sizes switch to GB above 1000 MB");
+
+        const string output = "build      : b12503\r\nLoaded media from 'C:\\image.png'\r\n\r\n> OCR:\r\n画像の文字\r\nOCR: 画像の中の見出し\r\n\r\n\r\nExiting...\r\n";
+        Check(PaddleOcrVl16Engine.ExtractText(output) == "画像の文字\nOCR: 画像の中の見出し",
+            "PaddleOCR-VL output keeps text that itself contains the prompt and drops the exit message");
+        Check(PaddleOcrVl16Engine.ExtractText("> OCR:\n途中まで") == "途中まで" && PaddleOcrVl16Engine.ExtractText("error") == "",
+            "PaddleOCR-VL output without the exit message or prompt is handled");
+
+        // Spotting の座標は 0〜1000 で、四隅か矩形の対角が文字列の後ろに続きます。
+        const string spotting = "> Spotting:\n画像の文字読取。<|LOC_50|><|LOC_100|><|LOC_550|><|LOC_100|><|LOC_550|><|LOC_300|><|LOC_50|><|LOC_300|>\n"
+            + "注記のない行\nHello<|LOC_50|><|LOC_500|><|LOC_250|><|LOC_700|></s>\n\nExiting...";
+        var spotted = PaddleOcrVl16Engine.ParseSpotting(PaddleOcrVl16Engine.ExtractText(spotting, "Spotting:"), 800, 200);
+        Check(spotted.Count == 2 && spotted[0].Text == "画像の文字読取。"
+            && Near(spotted[0].Quad, [new(40, 20), new(440, 20), new(440, 60), new(40, 60)])
+            && spotted[1].Text == "Hello" && Near(spotted[1].Quad, [new(40, 100), new(200, 100), new(200, 140), new(40, 140)]),
+            "Spotting locations are converted to image pixels and lines without them are skipped");
+
+        // 文字列には OCR の結果を使い、Spotting で文字が抜けた行も位置を対応付けます。
+        var merged = PaddleOcrVl16Engine.MergeLines(["画像の文字を読み取ります。", "見落とされた行", "Hello"], spotted);
+        Check(merged.Select(line => line.Text).SequenceEqual(["画像の文字を読み取ります。", "見落とされた行", "Hello"])
+            && merged[0].Quad.SequenceEqual(spotted[0].Quad) && merged[2].Quad.SequenceEqual(spotted[1].Quad),
+            "OCR text replaces the Spotting text of the matching line");
+        Check(merged[1].Quad[0].Y > merged[0].Quad[3].Y && merged[1].Quad[0].X == merged[0].Quad[0].X,
+            "a line found only by OCR is placed below the previous line");
+        var onlySpotted = PaddleOcrVl16Engine.MergeLines(["まったく別の文"], spotted);
+        Check(onlySpotted.Select(line => line.Text).Order().SequenceEqual(new[] { "画像の文字読取。", "Hello", "まったく別の文" }.Order())
+            && onlySpotted.Select(line => line.Text).Where(text => text != "まったく別の文").SequenceEqual(["画像の文字読取。", "Hello"]),
+            "unmatched lines from both passes are all kept, and Spotting lines keep their order");
+        Check(PaddleOcrVl16Engine.Similarity("場所：本社3階 第2会議室", "場所:本社3階第2会議室") == 1,
+            "line similarity ignores spaces and full-width forms");
+
+        var mixed = PaddleOcrVl16Engine.CreateLine("AB漢", [new(0, 0), new(200, 0), new(200, 20), new(0, 20)]);
+        Check(!mixed.IsVertical && Math.Abs(mixed.GlyphCenters[0] - 0.125) < 1e-9 && Math.Abs(mixed.GlyphCenters[2] - 0.75) < 1e-9,
+            "half-width glyphs take half the width of full-width glyphs");
+        var tall = PaddleOcrVl16Engine.CreateLine("縦書き\U00020BB7", [new(0, 0), new(20, 0), new(20, 200), new(0, 200)]);
+        Check(tall.IsVertical && tall.GlyphCount == 4 && tall.GlyphOffsets[^1] == 5,
+            "tall lines read downward and surrogate pairs stay one glyph");
+        return Task.CompletedTask;
+
+        static bool Near(IReadOnlyList<Point> actual, Point[] expected)
+            => actual.Count == expected.Length && actual.Zip(expected).All(pair => (pair.First - pair.Second).Length < 1e-6);
     }
 
     private static async Task SelectionAsync(OcrFixture fixture)

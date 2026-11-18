@@ -227,6 +227,8 @@ public partial class ViewerViewModel : ObservableObject
         settings.Theme = theme;
         // 文字認識のファイルは設定と同じフォルダーに置きます。検証では一時フォルダーの設定を使うため、通常の保存先に触れません。
         Ocr = new OcrViewModel(Path.Combine(Path.GetDirectoryName(settingsStore.FilePath)!, "ocr"));
+        Ocr.SelectedModel = Enum.IsDefined(settings.OcrModel) ? settings.OcrModel : OcrModelKind.Small;
+        settings.OcrModel = Ocr.SelectedModel;
         Ocr.PropertyChanged += Ocr_PropertyChanged;
         playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -557,6 +559,12 @@ public partial class ViewerViewModel : ObservableObject
 
     private void Ocr_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(OcrViewModel.SelectedModel))
+        {
+            settings.OcrModel = Ocr.SelectedModel;
+            SaveSettings();
+            RefreshRecognitionForNewImage();
+        }
         if (e.PropertyName == nameof(OcrViewModel.IsInstalled) && !Ocr.IsInstalled)
         {
             CancelRecognition();

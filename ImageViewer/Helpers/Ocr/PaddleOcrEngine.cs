@@ -33,7 +33,7 @@ public sealed class PaddleOcrEngine : IDisposable
     private const int RecognitionBatchSize = 6;
     private const double TextScoreThreshold = 0.5;
 
-    private readonly string directory;
+    private readonly (string Detection, string Recognition) models;
     private readonly string[] characters;
     private readonly RunOptions runOptions = new();
     private InferenceSession detection;
@@ -43,10 +43,10 @@ public sealed class PaddleOcrEngine : IDisposable
     /// <summary>実行に使っているデバイスの表示名。</summary>
     public string Device => usesDirectML ? "GPU（DirectML）" : "CPU";
 
-    private PaddleOcrEngine(string directory, bool useDirectML)
+    private PaddleOcrEngine((string Detection, string Recognition) models, bool useDirectML)
     {
-        this.directory = directory;
-        (detection, recognition) = CreateSessions(directory, useDirectML);
+        this.models = models;
+        (detection, recognition) = CreateSessions(models, useDirectML);
         usesDirectML = useDirectML;
         // 認識モデルのメタデータに辞書が入っています。先頭に CTC の空白、末尾にスペースを加えます。
         var dictionary = recognition.ModelMetadata.CustomMetadataMap["character"].Split('\n');
@@ -57,23 +57,25 @@ public sealed class PaddleOcrEngine : IDisposable
     /// 導入済みのフォルダーからモデルを読み込みます。
     /// DirectML を使えない場合や preferGpu が false の場合は CPU で実行します。
     /// </summary>
-    public static PaddleOcrEngine Create(string installDirectory, bool preferGpu = true)
+    public static PaddleOcrEngine Create(OcrPackage package, bool preferGpu = true)
     {
-        OcrNativeLibrary.Load(installDirectory);
+        OcrNativeLibrary.Load(package.InstallDirectory);
+        var models = (package.DetectionModelPath, package.RecognitionModelPath);
         if (preferGpu && OcrNativeLibrary.IsDirectMLLoaded)
         {
-            try { return new PaddleOcrEngine(installDirectory, useDirectML: true); }
+            try { return new PaddleOcrEngine(models, useDirectML: true); }
             catch (OnnxRuntimeException) { }
         }
-        return new PaddleOcrEngine(installDirectory, useDirectML: false);
+        return new PaddleOcrEngine(models, useDirectML: false);
     }
 
-    private static (InferenceSession Detection, InferenceSession Recognition) CreateSessions(string directory, bool useDirectML)
+    private static (InferenceSession Detection, InferenceSession Recognition) CreateSessions(
+        (string Detection, string Recognition) models, bool useDirectML)
     {
-        var detection = CreateSession(Path.Combine(directory, OcrPackage.DetectionModelFileName), useDirectML);
+        var detection = CreateSession(models.Detection, useDirectML);
         try
         {
-            return (detection, CreateSession(Path.Combine(directory, OcrPackage.RecognitionModelFileName), useDirectML));
+            return (detection, CreateSession(models.Recognition, useDirectML));
         }
         catch
         {
@@ -112,7 +114,7 @@ public sealed class PaddleOcrEngine : IDisposable
         catch (OnnxRuntimeException) when (usesDirectML)
         {
             // GPU のドライバーや D3D12 の状態によっては実行時に失敗するため、CPU でやり直します。
-            var (cpuDetection, cpuRecognition) = CreateSessions(directory, useDirectML: false);
+            var (cpuDetection, cpuRecognition) = CreateSessions(models, useDirectML: false);
             detection.Dispose();
             recognition.Dispose();
             (detection, recognition, usesDirectML) = (cpuDetection, cpuRecognition, false);

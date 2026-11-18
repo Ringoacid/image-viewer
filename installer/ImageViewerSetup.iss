@@ -39,7 +39,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#BuildOutput}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [UninstallDelete]
-; 文字認識を使った場合にダウンロードしたファイル（約67MB）です。設定ファイルは残します。
+; 文字認識を使った場合にダウンロードしたファイル（モデルにより約42MB〜約1GB）です。設定ファイルは残します。
 Type: filesandordirs; Name: "{localappdata}\ImageViewer\ocr"
 
 [Icons]

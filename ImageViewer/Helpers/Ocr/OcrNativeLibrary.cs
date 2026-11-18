@@ -22,13 +22,10 @@ internal static class OcrNativeLibrary
         directory = Path.GetFullPath(directory);
         lock (Gate)
         {
-            if (loadedDirectory is not null)
-            {
-                // 読み込んだネイティブ DLL はプロセスの終了まで解放できません。
-                if (!string.Equals(loadedDirectory, directory, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("別の場所の ONNX Runtime がすでに読み込まれています。アプリを再起動してください。");
-                return;
-            }
+            // 読み込んだネイティブ DLL はプロセスの終了まで解放できません。
+            // PP-OCRv6 の各モデルのフォルダーには、SHA-256 で照合した同じ DLL が入っているため、
+            // 別のモデルに切り替えても最初に読み込んだものを使い続けます。
+            if (loadedDirectory is not null) return;
 
             // System32 にも古い DirectML.dll があるため、ONNX Runtime より先にフルパスで読み込みます。
             // 同じモジュール名の DLL が読み込み済みであれば、ONNX Runtime はそれを使います。

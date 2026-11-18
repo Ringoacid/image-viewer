@@ -50,11 +50,13 @@ OpenCVは`ImreadModes.Unchanged`で読むとEXIFの向きを無視し、それ�
 
 ## 文字認識（OCR）
 
-ONNX RuntimeとDirectMLのネイティブDLL、PP-OCRv6 smallのモデルは配布物に含めず、利用者がダウンロードを選んだときだけ`Helpers/Ocr/OcrPackage.cs`で取得します。プロジェクトが参照するのは`Microsoft.ML.OnnxRuntime.Managed`だけです。`release.ps1`は、配布物に`onnxruntime*.dll`か`DirectML.dll`が入っていると中止します。
+モデルはPP-OCRv6のsmall（既定）、tiny（日本語非対応）、mediumと、PaddleOCR-VL-1.6から選びます（`OcrModelKind`、`OcrModelOption`）。どのファイルも配布物に含めず、利用者がダウンロードを選んだときだけ`Helpers/Ocr/OcrPackage.cs`で、モデルごとのフォルダーへ取得します。プロジェクトが参照するのは`Microsoft.ML.OnnxRuntime.Managed`だけです。`release.ps1`は、配布物に`onnxruntime*.dll`か`DirectML.dll`が入っていると中止します。
 
-マネージド側のバージョンは、取得するネイティブDLLと同じ1.24.4に固定しています。DirectML版のネイティブDLLは1.24.4が最新です。構成を変えるときは、`OcrPackage.VersionName`、URL、取り出した後のファイルのSHA-256とサイズをまとめて更新してください。
+マネージド側のバージョンは、取得するネイティブDLLと同じ1.24.4に固定しています。DirectML版のネイティブDLLは1.24.4が最新です。構成を変えるときは、`OcrPackage`のフォルダー名（`*VersionName`）、URL、取り出した後のファイルのSHA-256とサイズをまとめて更新してください。smallのファイル名は1.5以前と同じ`PP-OCRv6_*_small.onnx`で、既存の導入をそのまま使います。
 
-System32にも古い`DirectML.dll`があります。`OcrNativeLibrary`は、ONNX RuntimeのAPIを使う前に、取得した`DirectML.dll`と`onnxruntime.dll`をフルパスで読み込みます。
+System32にも古い`DirectML.dll`があります。`OcrNativeLibrary`は、ONNX RuntimeのAPIを使う前に、取得した`DirectML.dll`と`onnxruntime.dll`をフルパスで読み込みます。PP-OCRv6の各フォルダーには同じDLLが入っているため、モデルを切り替えても最初に読み込んだものを使い続けます。
+
+PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppのVulkan版（b12503）の`llama-cli.exe`で別プロセスとして実行します（`PaddleOcrVl16Engine`）。ZIPはSHA-256で照合し、`llama-cli`の実行に必要なファイルだけを取り出して、ZIP自体は残しません。GPUは起動時の`--list-devices`で調べ、Vulkanのデバイスがないときや、GPUでの実行に失敗したときはCPUで実行します。1枚の画像につき`OCR:`と`Spotting:`の2回を実行します（GPUでは並行、CPUでは順に実行）。`Spotting:`は文字列の後ろに、行の四隅の座標を0〜1000の特殊トークン（`<|LOC_123|>`）で出力するため、`--special`を付けます。Spottingの文字列は文字の抜けや字体の取り違えがOCRより多いので、行を文字列の近さで対応付け、文字列にはOCRの結果を使います（`PaddleOcrVl16Engine.MergeLines`）。行の中の文字の位置はモデルから得られないため、全角を1、半角を0.5の幅として割り振ります。縦書きの枠は、モデルの出力が下端で短めになることがあります。llama.cppの実行にはVisual C++ 再頒布可能パッケージ（x64）が必要です。
 
 前処理と後処理は、比較実験で使ったRapidOCR 3.9.2とPaddleOCR 3.7の既定値に合わせています。変更したときは、`artifacts/ocr-benchmark/`（Git管理外）の画像とPythonの結果で一致を確認してください。ただし行の並び順だけは意図的に変えています。縦書きが多い画像では、右の列から並べます（`PaddleOcrEngine.OrderVerticalLines`）。そのため`vertical_*`の5枚は、行の内容が同じでも順番が異なります。
 

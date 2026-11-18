@@ -18,9 +18,11 @@ namespace ImageViewer.ViewModels;
 /// </summary>
 public partial class OcrViewModel : ObservableObject, IDisposable
 {
-    private readonly OcrPackage package;
+    private OcrPackage package;
     private readonly SemaphoreSlim recognitionGate = new(1, 1);
     private PaddleOcrEngine? engine;
+    private PaddleOcrVl16Engine? vlEngine;
+    private readonly List<IDisposable> retiredEngines = [];
     private CancellationTokenSource? downloadCancellation;
     private int activeRecognitions;
     private bool isDisposed;
@@ -34,6 +36,7 @@ public partial class OcrViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SummaryText))]
+    [NotifyPropertyChangedFor(nameof(CanChangeModel))]
     [NotifyCanExecuteChangedFor(nameof(DownloadCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelDownloadCommand))]
     [NotifyCanExecuteChangedFor(nameof(UninstallCommand))]
@@ -48,8 +51,21 @@ public partial class OcrViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string statusMessage = "";
     [ObservableProperty] private string device = "";
 
-    public OcrViewModel(string? rootDirectory = null, HttpClient? httpClient = null)
-        : this(new OcrPackage(rootDirectory, httpClient)) { }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DownloadSizeText))]
+    [NotifyPropertyChangedFor(nameof(InstalledSizeText))]
+    [NotifyPropertyChangedFor(nameof(SummaryText))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UninstallCommand))]
+    private OcrModelKind selectedModel;
+
+    public IReadOnlyList<OcrModelOption> ModelOptions => OcrModelOption.All;
+
+    /// <summary>取得中はモデルを切り替えられません。取得先のフォルダーが変わるためです。</summary>
+    public bool CanChangeModel => !IsDownloading;
+
+    public OcrViewModel(string? rootDirectory = null, HttpClient? httpClient = null, OcrModelKind model = OcrModelKind.Small)
+        : this(new OcrPackage(rootDirectory, httpClient, model)) { }
 
     internal OcrViewModel(OcrPackage package)
     {
@@ -58,18 +74,33 @@ public partial class OcrViewModel : ObservableObject, IDisposable
         try { package.RemoveObsoleteFiles(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         isInstalled = package.IsInstalled;
+        selectedModel = package.Model;
     }
 
     public bool IsNotInstalled => !IsInstalled;
     public string InstallDirectory => package.InstallDirectory;
-    public string DownloadSizeText => $"約{OcrPackage.DownloadBytes / 1_000_000.0:0} MB";
-    public string InstalledSizeText => $"約{OcrPackage.InstalledBytes / 1_000_000.0:0} MB";
+    public string DownloadSizeText => FormatSize(OcrPackage.GetDownloadBytes(SelectedModel));
+    public string InstalledSizeText => FormatSize(OcrPackage.GetInstalledBytes(SelectedModel));
+
+    internal static string FormatSize(long bytes) => bytes >= 1_000_000_000
+        ? $"約 {bytes / 1_000_000_000.0:0.0} GB"
+        : $"約 {bytes / 1_000_000.0:0} MB";
     public string SummaryText => IsDownloading ? "ダウンロード中…"
         : IsInstalled ? "インストール済み" : "インストールされていません";
 
     private bool CanDownload() => !IsInstalled && !IsDownloading && !isDisposed;
 
-    /// <summary>ONNX Runtime、DirectML、PP-OCRv6 small を取得します。</summary>
+    partial void OnSelectedModelChanged(OcrModelKind value)
+    {
+        ReleaseEngines();
+        package = new OcrPackage(package.RootDirectory, model: value);
+        try { package.RemoveObsoleteFiles(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        IsInstalled = package.IsInstalled;
+        StatusMessage = "";
+    }
+
+    /// <summary>選択したモデルと、その実行に必要なランタイムを取得します。</summary>
     [RelayCommand(CanExecute = nameof(CanDownload))]
     private async Task DownloadAsync()
     {
@@ -114,9 +145,7 @@ public partial class OcrViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanUninstall))]
     private void Uninstall()
     {
-        engine?.Dispose();
-        engine = null;
-        Device = "";
+        ReleaseEngines();
         try
         {
             bool removed = package.Uninstall();
@@ -130,6 +159,25 @@ public partial class OcrViewModel : ObservableObject, IDisposable
         IsInstalled = package.IsInstalled;
     }
 
+    /// <summary>
+    /// 読み込んだモデルを手放します。認識中であれば、実行が終わってから解放します。
+    /// </summary>
+    private void ReleaseEngines()
+    {
+        if (engine is not null) retiredEngines.Add(engine);
+        if (vlEngine is not null) retiredEngines.Add(vlEngine);
+        engine = null;
+        vlEngine = null;
+        Device = "";
+        if (activeRecognitions == 0) DisposeRetiredEngines();
+    }
+
+    private void DisposeRetiredEngines()
+    {
+        foreach (var retired in retiredEngines) retired.Dispose();
+        retiredEngines.Clear();
+    }
+
     /// <summary>表示中の画像から文字を認識します。最初の実行ではモデルを読み込むため時間がかかります。</summary>
     public async Task<OcrResult> RecognizeAsync(BitmapSource bitmap, CancellationToken cancellationToken)
     {
@@ -141,26 +189,34 @@ public partial class OcrViewModel : ObservableObject, IDisposable
         IsRecognizing = true;
         try
         {
-            // ONNX Runtime のセッションを共有するため、認識は 1 枚ずつ行います。
+            // ONNX Runtime のセッションと llama.cpp の GPU を共有するため、認識は 1 枚ずつ行います。
             await recognitionGate.WaitAsync(cancellationToken);
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (engine is null)
+                // 読み込みの途中でモデルが切り替えられた場合、読み込んだエンジンは今回だけ使って解放します。
+                var current = package;
+                bool IsCurrent() => ReferenceEquals(package, current) && !isDisposed;
+                if (current.Model == OcrModelKind.PaddleOcrVl16Q4)
                 {
-                    // モデルの読み込みは画像ごとのキャンセルと切り離し、読み込んだら必ず保持します。
-                    var directory = package.InstallDirectory;
-                    engine = await Task.Run(() => PaddleOcrEngine.Create(directory));
-                    Device = engine.Device;
+                    var vl = vlEngine ?? await Task.Run(() => PaddleOcrVl16Engine.Create(current.InstallDirectory));
+                    if (IsCurrent()) vlEngine = vl; else if (!retiredEngines.Contains(vl)) retiredEngines.Add(vl);
+                    if (IsCurrent()) Device = vl.Device;
+                    var vlResult = await Task.Run(() => vl.Recognize(bitmap, cancellationToken), cancellationToken);
+                    // GPU で失敗して CPU に切り替えた場合も、表示を合わせます。
+                    if (IsCurrent()) Device = vl.Device;
+                    if (isDisposed) throw new OperationCanceledException(cancellationToken);
+                    return vlResult;
                 }
-                var current = engine;
+                var paddle = engine ?? await Task.Run(() => PaddleOcrEngine.Create(current));
+                if (IsCurrent()) engine = paddle; else if (!retiredEngines.Contains(paddle)) retiredEngines.Add(paddle);
+                if (IsCurrent()) Device = paddle.Device;
                 var result = await Task.Run(() =>
                 {
                     using var bgr = ToBgrMat(bitmap);
-                    return current.Recognize(bgr, cancellationToken);
+                    return paddle.Recognize(bgr, cancellationToken);
                 }, cancellationToken);
-                // GPU で失敗して CPU に切り替えた場合も、表示を合わせます。
-                Device = current.Device;
+                if (IsCurrent()) Device = paddle.Device;
                 if (isDisposed) throw new OperationCanceledException(cancellationToken);
                 return result;
             }
@@ -172,11 +228,11 @@ public partial class OcrViewModel : ObservableObject, IDisposable
         finally
         {
             IsRecognizing = --activeRecognitions > 0;
-            // 認識中にウィンドウが閉じられた場合は、実行が終わってからモデルを解放します。
-            if (isDisposed && activeRecognitions == 0)
+            // 認識中にウィンドウが閉じられたり、モデルが切り替えられたりした場合は、実行が終わってから解放します。
+            if (activeRecognitions == 0)
             {
-                engine?.Dispose();
-                engine = null;
+                if (isDisposed) ReleaseEngines();
+                DisposeRetiredEngines();
             }
         }
     }
@@ -207,7 +263,6 @@ public partial class OcrViewModel : ObservableObject, IDisposable
         isDisposed = true;
         downloadCancellation?.Cancel();
         if (activeRecognitions > 0) return;
-        engine?.Dispose();
-        engine = null;
+        ReleaseEngines();
     }
 }
