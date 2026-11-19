@@ -59,6 +59,15 @@ public partial class OcrViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(UninstallCommand))]
     private OcrModelKind selectedModel;
 
+    /// <summary>
+    /// PP-OCR のエンジンを預ける先。KeepEngine が true のとき、閉じる際にエンジンを解放せずここへ預けます。
+    /// 常駐しているときに、次のウィンドウがモデルの読み込みなしで文字認識を始めるための仕組みです。
+    /// </summary>
+    public OcrEngineCache? EngineCache { get; set; }
+
+    /// <summary>閉じるときに PP-OCR のエンジンを <see cref="EngineCache"/> に預けるかどうか。</summary>
+    public bool KeepEngine { get; set; }
+
     public IReadOnlyList<OcrModelOption> ModelOptions => OcrModelOption.All;
 
     /// <summary>取得中はモデルを切り替えられません。取得先のフォルダーが変わるためです。</summary>
@@ -162,9 +171,14 @@ public partial class OcrViewModel : ObservableObject, IDisposable
     /// <summary>
     /// 読み込んだモデルを手放します。認識中であれば、実行が終わってから解放します。
     /// </summary>
-    private void ReleaseEngines()
+    private void ReleaseEngines(bool keepPaddleEngine = false)
     {
-        if (engine is not null) retiredEngines.Add(engine);
+        if (engine is not null)
+        {
+            // 預けたエンジンは、同じモデルのフォルダーを使う次のウィンドウが取り出します。
+            if (keepPaddleEngine && EngineCache is { } cache) cache.Put(package.InstallDirectory, engine);
+            else retiredEngines.Add(engine);
+        }
         if (vlEngine is not null) retiredEngines.Add(vlEngine);
         engine = null;
         vlEngine = null;
@@ -208,7 +222,9 @@ public partial class OcrViewModel : ObservableObject, IDisposable
                     if (isDisposed) throw new OperationCanceledException(cancellationToken);
                     return vlResult;
                 }
-                var paddle = engine ?? await Task.Run(() => PaddleOcrEngine.Create(current));
+                var paddle = engine
+                    ?? (EngineCache is null ? null : await EngineCache.TakeAsync(current.InstallDirectory))
+                    ?? await Task.Run(() => PaddleOcrEngine.Create(current));
                 if (IsCurrent()) engine = paddle; else if (!retiredEngines.Contains(paddle)) retiredEngines.Add(paddle);
                 if (IsCurrent()) Device = paddle.Device;
                 var result = await Task.Run(() =>
@@ -231,7 +247,7 @@ public partial class OcrViewModel : ObservableObject, IDisposable
             // 認識中にウィンドウが閉じられたり、モデルが切り替えられたりした場合は、実行が終わってから解放します。
             if (activeRecognitions == 0)
             {
-                if (isDisposed) ReleaseEngines();
+                if (isDisposed) ReleaseEngines(KeepEngine);
                 DisposeRetiredEngines();
             }
         }
@@ -263,6 +279,6 @@ public partial class OcrViewModel : ObservableObject, IDisposable
         isDisposed = true;
         downloadCancellation?.Cancel();
         if (activeRecognitions > 0) return;
-        ReleaseEngines();
+        ReleaseEngines(KeepEngine);
     }
 }

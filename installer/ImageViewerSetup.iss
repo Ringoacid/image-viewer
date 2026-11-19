@@ -85,6 +85,8 @@ Root: HKCU; Subkey: "Software\ImageViewer\Capabilities"; ValueType: string; Valu
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "画像の拡大・縮小と同じフォルダー内の画像切り替えができる Windows 用画像ビューア"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\ImageViewer.exe"",0"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: "Software\ImageViewer\Capabilities"; Flags: uninsdeletevalue
+; 常駐の設定をオンにすると、アプリがサインイン時の自動起動を登録します。インストール時には作らず、アンインストール時に削除だけします。
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ImageViewer"; Flags: uninsdeletevalue dontcreatekey
 
 ; 拡張子ごとに、このアプリの値だけをアンインストール時に削除します。
 Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue

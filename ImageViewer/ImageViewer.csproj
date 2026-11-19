@@ -9,6 +9,8 @@
     <!-- SVG原本はAssets\app.svg。Windows用のICOを実行ファイルに埋め込みます。 -->
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>ImageViewer</AssemblyName>
+    <!-- 常駐しているプロセスへの受け渡しを、WPF を読み込む前に行うため、独自の Main（Program.cs）を使います。 -->
+    <StartupObject>ImageViewer.Program</StartupObject>
     <RootNamespace>ImageViewer</RootNamespace>
     <Product>Image Viewer</Product>
     <Description>Windows向け画像ビューア</Description>

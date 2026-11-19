@@ -8,6 +8,15 @@ public class ViewerSettings
     /// <summary>利用する文字認識モデル。</summary>
     public OcrModelKind OcrModel { get; set; } = OcrModelKind.Small;
 
+    /// <summary>
+    /// ウィンドウを閉じてもアプリを常駐させ、画像を開くときの起動を速くするかどうか。
+    /// 常駐中は通知領域にアイコンを表示し、Windows へのサインイン時にも自動で起動します。
+    /// </summary>
+    public bool ResidentMode { get; set; } = false;
+
+    /// <summary>常駐中も、PP-OCR のモデルを GPU（VRAM）に読み込んだままにするかどうか。</summary>
+    public bool KeepOcrModelLoaded { get; set; } = false;
+
     public bool RestoreLastImage { get; set; } = false;
 
     public bool PlayAnimations { get; set; } = true;

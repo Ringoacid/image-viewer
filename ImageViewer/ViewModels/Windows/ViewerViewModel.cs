@@ -1,6 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ImageViewer.Helpers;
+using ImageViewer.Helpers.Ocr;
+using ImageViewer.Helpers.Resident;
 using ImageViewer.Models;
 using Microsoft.Win32;
 using System.ComponentModel;
@@ -99,6 +101,8 @@ public partial class ViewerViewModel : ObservableObject
     [ObservableProperty] private string imageDetails = "";
     [ObservableProperty] private string statusMessage = "画像を開くか、このウィンドウにドロップしてください。";
     [ObservableProperty] private bool restoreLastImage;
+    [ObservableProperty] private bool residentMode;
+    [ObservableProperty] private bool keepOcrModelLoaded;
     [ObservableProperty] private bool playAnimations = true;
     [ObservableProperty] private bool preserveViewportOnFrameChange;
     [ObservableProperty] private bool isAnimationFrameLoading;
@@ -217,6 +221,8 @@ public partial class ViewerViewModel : ObservableObject
         }
         // 初期化では保存を発生させません。
         restoreLastImage = settings.RestoreLastImage;
+        residentMode = settings.ResidentMode;
+        keepOcrModelLoaded = settings.KeepOcrModelLoaded;
         playAnimations = settings.PlayAnimations;
         confirmBeforeDelete = settings.ConfirmBeforeDelete;
         saveOrientationToFile = settings.SaveOrientationToFile;
@@ -230,6 +236,9 @@ public partial class ViewerViewModel : ObservableObject
         Ocr.SelectedModel = Enum.IsDefined(settings.OcrModel) ? settings.OcrModel : OcrModelKind.Small;
         settings.OcrModel = Ocr.SelectedModel;
         Ocr.PropertyChanged += Ocr_PropertyChanged;
+        // 常駐の設定がオンのとき、閉じる際に PP-OCR のエンジンを手放さず、次のウィンドウへ引き継ぎます。
+        Ocr.EngineCache = OcrEngineCache.Shared;
+        Ocr.KeepEngine = settings.KeepOcrModelLoaded;
         playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(10),
@@ -241,6 +250,21 @@ public partial class ViewerViewModel : ObservableObject
     {
         settings.RestoreLastImage = value;
         SaveSettings();
+    }
+
+    partial void OnResidentModeChanged(bool value)
+    {
+        settings.ResidentMode = value;
+        SaveSettings();
+        ResidentService.ApplySettings(settings, changedByUser: true);
+    }
+
+    partial void OnKeepOcrModelLoadedChanged(bool value)
+    {
+        settings.KeepOcrModelLoaded = value;
+        Ocr.KeepEngine = value;
+        SaveSettings();
+        ResidentService.ApplySettings(settings, changedByUser: true);
     }
 
     partial void OnConfirmBeforeDeleteChanged(bool value)

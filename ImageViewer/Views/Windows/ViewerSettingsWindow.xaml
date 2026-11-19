@@ -107,6 +107,22 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+            <Border x:Name="ResidentSettingsCard" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="常駐" Style="{StaticResource SectionHeader}" />
+                    <StackPanel Orientation="Horizontal">
+                        <CheckBox x:Name="ResidentModeCheckBox" Content="常駐して、画像を開く起動を速くする" IsChecked="{Binding ResidentMode}" MinHeight="36" VerticalContentAlignment="Center" />
+                        <ContentControl Style="{StaticResource HelpBadge}"
+                                        ToolTip="オンにすると、ウィンドウを閉じてもアプリを通知領域に残し、次に画像を開くときは常駐しているアプリがすぐ表示します。常駐中は、画像やデコーダーなどを解放して、メモリと CPU の使用量をできるだけ抑えます。Windows へのサインイン時にも、ウィンドウを開かずに自動で起動します。通知領域のアイコンの右クリックから終了できます。初期設定はオフです。" />
+                    </StackPanel>
+                    <StackPanel Margin="28,0,0,0" Orientation="Horizontal">
+                        <CheckBox x:Name="KeepOcrModelLoadedCheckBox" Content="文字認識のモデルを GPU に読み込んだままにする" IsChecked="{Binding KeepOcrModelLoaded}"
+                                  IsEnabled="{Binding ResidentMode}" MinHeight="36" VerticalContentAlignment="Center" />
+                        <ContentControl Style="{StaticResource HelpBadge}"
+                                        ToolTip="常駐中も、PP-OCRv6（small / tiny / medium）のモデルを GPU のメモリ（VRAM）に読み込んだままにします。次に文字認識をするとき、モデルの読み込みを待たずに始められますが、使っていない間も VRAM を使います。PaddleOCR-VL-1.6 は別のプロセスで実行するため、対象外です。初期設定はオフです。" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <StackPanel Style="{StaticResource SectionHeaderRow}">
