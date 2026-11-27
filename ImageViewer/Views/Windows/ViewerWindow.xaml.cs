@@ -14,6 +14,7 @@ namespace ImageViewer.Views.Windows;
 public partial class ViewerWindow : Window
 {
     private readonly string[] startupArgs;
+    private readonly bool enableStartupUpdateCheck;
     private readonly DispatcherTimer cursorTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private Rect windowedBounds;
     private WindowStyle windowedStyle;
@@ -39,14 +40,20 @@ public partial class ViewerWindow : Window
     public static readonly DependencyProperty IsFullScreenPlaybackControlsVisibleProperty = IsFullScreenPlaybackControlsVisiblePropertyKey.DependencyProperty;
     public bool IsFullScreenPlaybackControlsVisible => (bool)GetValue(IsFullScreenPlaybackControlsVisibleProperty);
     public ViewerViewModel ViewModel { get; }
-    public ViewerWindow(string[] args, ViewerSettingsStore? settingsStore = null)
+    public ViewerWindow(string[] args, ViewerSettingsStore? settingsStore = null, bool enableStartupUpdateCheck = false)
+        : this(args, new ViewerViewModel(settingsStore), enableStartupUpdateCheck)
+    { }
+
+    internal ViewerWindow(string[] args, ViewerViewModel viewModel, bool enableStartupUpdateCheck = false)
     {
         startupArgs = args;
-        ViewModel = new ViewerViewModel(settingsStore);
+        this.enableStartupUpdateCheck = enableStartupUpdateCheck;
+        ViewModel = viewModel;
         // 確認、ごみ箱、「プログラムから開く」のダイアログを、このウィンドウの前面に表示します。
         ViewModel.GetOwnerHandle = () => new WindowInteropHelper(this).Handle;
         ViewModel.ConfirmDeletion = name => MessageBox.Show(this, ViewerViewModel.DeletionQuestion(name), "Image Viewer",
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes;
+        ViewModel.Update.RequestShutdown = ShutdownForUpdate;
         DataContext = ViewModel;
         InitializeComponent();
         _ = new ViewerThemeController(this, ViewModel);
@@ -79,6 +86,18 @@ public partial class ViewerWindow : Window
     {
         await ViewModel.InitializeAsync(startupArgs);
         ImageViewer.Focus();
+        if (enableStartupUpdateCheck)
+            _ = ViewModel.Update.CheckForUpdatesOnStartupAsync();
+    }
+
+    private void ShutdownForUpdate()
+    {
+        foreach (Window owned in OwnedWindows.Cast<Window>().ToArray())
+            owned.Close();
+        Close();
+        // 常駐モードでは ShutdownMode が OnExplicitShutdown になるため、実アプリ起動時は明示的に終了して常駐を解除します。
+        if (Application.Current is App app)
+            app.Shutdown();
     }
     private void Window_Closed(object sender, EventArgs e)
     {

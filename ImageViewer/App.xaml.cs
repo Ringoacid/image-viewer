@@ -21,7 +21,6 @@ public partial class App : Application
             Shutdown(exitCode);
             return;
         }
-
         bool residentLaunch = e.Args.Length == 1 && e.Args[0].Equals(ResidentProtocol.ResidentSwitch, StringComparison.OrdinalIgnoreCase);
         var store = new ViewerSettingsStore();
         ViewerSettings settings;

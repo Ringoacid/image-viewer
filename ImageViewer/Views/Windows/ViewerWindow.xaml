@@ -150,56 +150,137 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ツールバー：開く操作・ファイル名・表示操作を 1 行にまとめます。 -->
-        <Border x:Name="ViewerToolbar" Style="{StaticResource WindowChromePanel}" Background="{DynamicResource ChromeBrush}"
-                BorderBrush="{DynamicResource ChromeBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel x:Name="OpenActions" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource FlatButton}" Height="36" Command="{Binding OpenImageCommand}"
-                            ToolTip="画像を開く（Ctrl＋O）" AutomationProperties.Name="画像を開く">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource IconLabel}" Text="&#xE8E5;" />
-                            <TextBlock Text="開く" Margin="8,0,0,0" VerticalAlignment="Center" />
+        <!-- ツールバーと更新通知バー。 -->
+        <StackPanel Grid.Row="0">
+            <!-- ツールバー：開く操作・ファイル名・表示操作を 1 行にまとめます。 -->
+            <Border x:Name="ViewerToolbar" Style="{StaticResource WindowChromePanel}" Background="{DynamicResource ChromeBrush}"
+                    BorderBrush="{DynamicResource ChromeBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="OpenActions" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource FlatButton}" Height="36" Command="{Binding OpenImageCommand}"
+                                ToolTip="画像を開く（Ctrl＋O）" AutomationProperties.Name="画像を開く">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource IconLabel}" Text="&#xE8E5;" />
+                                <TextBlock Text="開く" Margin="8,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource IconButton}" Content="&#xE838;" Command="{Binding OpenFolderCommand}"
+                                ToolTip="フォルダーを開く（Ctrl＋Shift＋O）" AutomationProperties.Name="フォルダーを開く" />
+                    </StackPanel>
+                    <TextBlock x:Name="ToolbarFileName" Grid.Column="1" Text="{Binding FileName}" ToolTip="{Binding CurrentImagePath}"
+                               Margin="16,0" HorizontalAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}"
+                               Visibility="{Binding HasImage, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                    <StackPanel x:Name="ViewActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource IconButton}" Content="&#xE71F;" Click="ZoomOut_Click" IsEnabled="{Binding HasImage}"
+                                ToolTip="縮小（−）" AutomationProperties.Name="縮小" />
+                        <TextBlock x:Name="ZoomText" Width="52" Text="{Binding Zoom, ElementName=ImageViewer, StringFormat={}{0:P0}}"
+                                   VerticalAlignment="Center" TextAlignment="Center" FontSize="13" Foreground="{DynamicResource SecondaryText}" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE8A3;" Click="ZoomIn_Click" IsEnabled="{Binding HasImage}"
+                                ToolTip="拡大（＋）" AutomationProperties.Name="拡大" />
+                        <Rectangle Style="{StaticResource ToolbarSeparator}" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE9A6;" Click="Fit_Click" IsEnabled="{Binding HasImage}"
+                                ToolTip="ウィンドウに合わせる（F）" AutomationProperties.Name="ウィンドウに合わせる" />
+                        <Button Style="{StaticResource TextIconButton}" Content="1:1" Click="ActualSize_Click" IsEnabled="{Binding HasImage}"
+                                ToolTip="実際のサイズ（1）" AutomationProperties.Name="実際のサイズ" />
+                        <Button x:Name="RotateClockwiseButton" Style="{StaticResource IconButton}" Content="&#xE7AD;" Command="{Binding RotateClockwiseCommand}"
+                                ToolTip="右に回転（R）。左に回転は L" AutomationProperties.Name="右に回転" />
+                        <Rectangle Style="{StaticResource ToolbarSeparator}" />
+                        <Button x:Name="RecognizeTextButton" Style="{StaticResource IconButton}" Content="&#xE8C1;" Command="{Binding RecognizeTextCommand}"
+                                ToolTip="画像の文字を認識してコピー（T）" AutomationProperties.Name="文字認識" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE740;" Click="FullScreen_Click" IsEnabled="{Binding HasImage}"
+                                ToolTip="画像だけを全画面で表示（F11 / ダブルクリック）。Escで戻る" AutomationProperties.Name="全画面" />
+                        <Button x:Name="MoreActionsButton" Style="{StaticResource IconButton}" Content="&#xE712;" Click="MoreActions_Click" IsEnabled="{Binding HasImage}"
+                                ToolTip="その他の操作（コピー、回転、エクスプローラーで表示、削除など）。画像の右クリックでも開けます" AutomationProperties.Name="その他の操作" />
+                        <Grid>
+                            <Button Style="{StaticResource IconButton}" Content="&#xE713;" Click="Settings_Click"
+                                    ToolTip="設定" AutomationProperties.Name="設定" />
+                            <Ellipse x:Name="UpdateBadgeDot" Width="8" Height="8" Fill="{DynamicResource AccentLightBrush}"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,5,0" IsHitTestVisible="False"
+                                     Visibility="{Binding Update.HasUpdate, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- 新しいバージョンが見つかったときだけ表示する通知バー。全画面では隠します。 -->
+            <Border x:Name="UpdateNotificationBanner" Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource ChromeBorderBrush}" BorderThickness="0,0,0,1" Padding="16,8">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding Update.IsBannerVisible}" Value="True" />
+                                    <Condition Binding="{Binding IsFullScreen, ElementName=ViewerRoot}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel DataContext="{Binding Update}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource IconLabel}" Text="&#xE896;" Foreground="{DynamicResource AccentLightBrush}" Margin="0,0,10,0" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock x:Name="UpdateBannerTitle" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}"
+                                       TextTrimming="CharacterEllipsis" Text="{Binding SummaryText}" />
+                            <TextBlock FontSize="12" Foreground="{DynamicResource SecondaryText}" TextTrimming="CharacterEllipsis"
+                                       Text="{Binding DownloadProgressText}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DownloadProgressText}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
-                    </Button>
-                    <Button Style="{StaticResource IconButton}" Content="&#xE838;" Command="{Binding OpenFolderCommand}"
-                            ToolTip="フォルダーを開く（Ctrl＋Shift＋O）" AutomationProperties.Name="フォルダーを開く" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="BannerInstallUpdateButton" Command="{Binding InstallUpdateCommand}" Padding="12,5" MinHeight="30" Margin="0,0,8,0"
+                                    AutomationProperties.Name="今すぐ更新をインストールする">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CanInstallUpdate}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <TextBlock Text="今すぐ更新" FontSize="12" />
+                            </Button>
+                            <Button Style="{StaticResource SecondaryButton}" Content="中止" Command="{Binding CancelCommand}" Padding="12,5" MinHeight="30" Margin="0,0,8,0"
+                                    FontSize="12" Visibility="{Binding IsDownloading, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    AutomationProperties.Name="更新のダウンロードを中止する" />
+                            <Button Style="{StaticResource SecondaryButton}" Content="設定" Click="Settings_Click" Padding="12,5" MinHeight="30" Margin="0,0,4,0"
+                                    FontSize="12" AutomationProperties.Name="更新の設定を開く" />
+                            <Button x:Name="DismissUpdateBannerButton" Style="{StaticResource IconButton}" Width="30" Height="30" FontSize="12" Content="&#xE711;"
+                                    Command="{Binding DismissBannerCommand}" ToolTip="閉じる" AutomationProperties.Name="更新通知を閉じる" />
+                        </StackPanel>
+                    </Grid>
+                    <ProgressBar Height="3" Margin="0,8,0,0" Minimum="0" Maximum="1"
+                                 Value="{Binding DownloadProgress, Mode=OneWay}"
+                                 IsIndeterminate="{Binding IsDownloadIndeterminate, Mode=OneWay}"
+                                 Visibility="{Binding IsDownloading, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                 AutomationProperties.Name="更新ダウンロードの進み具合" />
                 </StackPanel>
-                <TextBlock x:Name="ToolbarFileName" Grid.Column="1" Text="{Binding FileName}" ToolTip="{Binding CurrentImagePath}"
-                           Margin="16,0" HorizontalAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                           FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}"
-                           Visibility="{Binding HasImage, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                <StackPanel x:Name="ViewActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource IconButton}" Content="&#xE71F;" Click="ZoomOut_Click" IsEnabled="{Binding HasImage}"
-                            ToolTip="縮小（−）" AutomationProperties.Name="縮小" />
-                    <TextBlock x:Name="ZoomText" Width="52" Text="{Binding Zoom, ElementName=ImageViewer, StringFormat={}{0:P0}}"
-                               VerticalAlignment="Center" TextAlignment="Center" FontSize="13" Foreground="{DynamicResource SecondaryText}" />
-                    <Button Style="{StaticResource IconButton}" Content="&#xE8A3;" Click="ZoomIn_Click" IsEnabled="{Binding HasImage}"
-                            ToolTip="拡大（＋）" AutomationProperties.Name="拡大" />
-                    <Rectangle Style="{StaticResource ToolbarSeparator}" />
-                    <Button Style="{StaticResource IconButton}" Content="&#xE9A6;" Click="Fit_Click" IsEnabled="{Binding HasImage}"
-                            ToolTip="ウィンドウに合わせる（F）" AutomationProperties.Name="ウィンドウに合わせる" />
-                    <Button Style="{StaticResource TextIconButton}" Content="1:1" Click="ActualSize_Click" IsEnabled="{Binding HasImage}"
-                            ToolTip="実際のサイズ（1）" AutomationProperties.Name="実際のサイズ" />
-                    <Button x:Name="RotateClockwiseButton" Style="{StaticResource IconButton}" Content="&#xE7AD;" Command="{Binding RotateClockwiseCommand}"
-                            ToolTip="右に回転（R）。左に回転は L" AutomationProperties.Name="右に回転" />
-                    <Rectangle Style="{StaticResource ToolbarSeparator}" />
-                    <Button x:Name="RecognizeTextButton" Style="{StaticResource IconButton}" Content="&#xE8C1;" Command="{Binding RecognizeTextCommand}"
-                            ToolTip="画像の文字を認識してコピー（T）" AutomationProperties.Name="文字認識" />
-                    <Button Style="{StaticResource IconButton}" Content="&#xE740;" Click="FullScreen_Click" IsEnabled="{Binding HasImage}"
-                            ToolTip="画像だけを全画面で表示（F11 / ダブルクリック）。Escで戻る" AutomationProperties.Name="全画面" />
-                    <Button x:Name="MoreActionsButton" Style="{StaticResource IconButton}" Content="&#xE712;" Click="MoreActions_Click" IsEnabled="{Binding HasImage}"
-                            ToolTip="その他の操作（コピー、回転、エクスプローラーで表示、削除など）。画像の右クリックでも開けます" AutomationProperties.Name="その他の操作" />
-                    <Button Style="{StaticResource IconButton}" Content="&#xE713;" Click="Settings_Click"
-                            ToolTip="設定" AutomationProperties.Name="設定" />
-                </StackPanel>
-            </Grid>
-        </Border>
+            </Border>
+        </StackPanel>
 
         <Grid x:Name="ViewerBody" Grid.Row="1">
         <Grid.ColumnDefinitions>

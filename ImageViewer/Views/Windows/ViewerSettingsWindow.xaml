@@ -275,7 +275,7 @@
                     <TextBlock Style="{StaticResource Description}" Margin="0,8,0,0" Text="{Binding InstallDirectory, StringFormat=保存先: {0}}" />
                 </StackPanel>
             </Border>
-            <Border Style="{StaticResource Card}" Margin="0">
+            <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <StackPanel Style="{StaticResource SectionHeaderRow}">
                         <TextBlock Text="ファイルの関連付け" Style="{StaticResource SectionHeader}" Margin="0" />
@@ -288,6 +288,95 @@
                             <TextBlock Text="Windowsの既定のアプリを開く" Margin="8,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                </StackPanel>
+            </Border>
+            <Border x:Name="UpdateSettingsCard" Style="{StaticResource Card}" Margin="0">
+                <StackPanel DataContext="{Binding Update}">
+                    <StackPanel Style="{StaticResource SectionHeaderRow}">
+                        <TextBlock Text="アプリの更新" Style="{StaticResource SectionHeader}" Margin="0" />
+                        <ContentControl x:Name="UpdateHelpBadge" Style="{StaticResource HelpBadge}"
+                                        ToolTip="GitHub Releases から最新バージョンを確認してインストールします。公開 API で取得できない場合（非公開リポジトリなど）は、ログイン済みの GitHub CLI（gh）を使って確認・ダウンロードします。更新を適用するとアプリが自動で再起動します。" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <CheckBox x:Name="CheckUpdatesOnStartupCheckBox" Content="起動時に更新を確認する"
+                                  IsChecked="{Binding CheckForUpdatesOnStartup}" MinHeight="36" VerticalContentAlignment="Center" />
+                        <ContentControl Style="{StaticResource HelpBadge}"
+                                        ToolTip="オンにすると、アプリの起動時に新しいバージョンがあるかを自動で確かめます。更新が見つかったときだけ画面上に案内を表示します。初期設定はオンです。" />
+                    </StackPanel>
+                    <StackPanel Margin="0,12,0,0">
+                        <TextBlock x:Name="UpdateSummaryText" Text="{Binding SummaryText}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource PrimaryText}" />
+                        <TextBlock FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource SecondaryText}">
+                            <Run Text="バージョン " /><Run Text="{Binding CurrentVersionText, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding InstallKindText, Mode=OneWay}" />
+                        </TextBlock>
+                        <WrapPanel Margin="0,12,0,0" VerticalAlignment="Center">
+                            <Button x:Name="InstallUpdateButton" Command="{Binding InstallUpdateCommand}" Margin="0,0,8,4"
+                                    AutomationProperties.Name="更新をダウンロードしてインストールする">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CanInstallUpdate}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE896;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" />
+                                    <TextBlock Text="更新をインストール" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="CheckUpdatesButton" Command="{Binding CheckForUpdatesCommand}" Margin="0,0,8,4"
+                                    AutomationProperties.Name="更新を確認する">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" />
+                                    <TextBlock Text="更新を確認" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="CancelUpdateButton" Style="{StaticResource SecondaryButton}" Content="中止" Margin="0,0,8,4"
+                                    Command="{Binding CancelCommand}"
+                                    Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    AutomationProperties.Name="更新の確認またはダウンロードを中止する" />
+                            <Button x:Name="OpenReleasePageButton" Style="{StaticResource SecondaryButton}" Margin="0,0,0,4"
+                                    Command="{Binding OpenReleasePageCommand}"
+                                    Visibility="{Binding HasReleaseUrl, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    AutomationProperties.Name="GitHub でリリースページを開く">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8A7;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" />
+                                    <TextBlock Text="リリースを開く" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
+                    <StackPanel Margin="0,8,0,0" Visibility="{Binding IsDownloading, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <ProgressBar Height="4" Minimum="0" Maximum="1"
+                                     Value="{Binding DownloadProgress, Mode=OneWay}"
+                                     IsIndeterminate="{Binding IsDownloadIndeterminate, Mode=OneWay}"
+                                     AutomationProperties.Name="更新ダウンロードの進み具合" />
+                        <TextBlock Text="{Binding DownloadProgressText}" Style="{StaticResource Description}" Margin="0,6,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="UpdateStatusText" Text="{Binding StatusMessage}" Margin="0,8,0,0" Foreground="{DynamicResource PrimaryText}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Description}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </StackPanel>
             </Border>
         </StackPanel>

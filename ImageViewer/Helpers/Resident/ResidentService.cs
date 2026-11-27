@@ -24,6 +24,7 @@ public static class ResidentService
     private static readonly TimeSpan TrimDelay = TimeSpan.FromSeconds(1.5);
 
     private static bool isInitialized;
+    private static bool startupUpdateCheckScheduled;
     private static Mutex? ownerMutex;
     private static ResidentProtocol.Server? server;
     private static TrayIcon? tray;
@@ -116,7 +117,10 @@ public static class ResidentService
     /// <summary>ビューアーのウィンドウを新しく開きます。画像を指定しないときは、通常の起動と同じ画面を開きます。</summary>
     internal static ViewerWindow OpenViewer(string? path)
     {
-        var window = new ViewerWindow(string.IsNullOrEmpty(path) ? [] : [path]);
+        // 常駐中に何度も画像を開くたびに外部へ問い合わせないよう、起動時の自動更新確認はプロセス内で最初の 1 回だけにします。
+        bool checkForUpdates = !startupUpdateCheckScheduled;
+        startupUpdateCheckScheduled = true;
+        var window = new ViewerWindow(string.IsNullOrEmpty(path) ? [] : [path], enableStartupUpdateCheck: checkForUpdates);
         window.Closed += (_, _) => { if (IsResident) ScheduleTrim(); };
         window.Show();
         BringToFront(window);

@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using ImageViewer.Helpers;
 using ImageViewer.Helpers.Ocr;
 using ImageViewer.Helpers.Resident;
+using ImageViewer.Helpers.Update;
 using ImageViewer.Models;
 using Microsoft.Win32;
 using System.ComponentModel;
@@ -134,6 +135,7 @@ public partial class ViewerViewModel : ObservableObject
 
     public bool HasImage => CurrentImage is not null;
     public OcrViewModel Ocr { get; }
+    public UpdateViewModel Update { get; }
     public bool HasOcrResult => OcrResult is { Lines.Count: > 0 };
     public string RecognizedText => OcrResult?.Text ?? "";
     public string OcrSummary => OcrResult is null ? ""
@@ -208,7 +210,7 @@ public partial class ViewerViewModel : ObservableObject
 
     public ViewerViewModel(ViewerSettingsStore? store = null) : this(store, new StaticImagePrefetch()) { }
 
-    internal ViewerViewModel(ViewerSettingsStore? store, StaticImagePrefetch prefetch)
+    internal ViewerViewModel(ViewerSettingsStore? store, StaticImagePrefetch prefetch, UpdateViewModel? update = null)
     {
         imagePrefetch = prefetch;
         MoveToRecycleBin = path => ShellFileActions.MoveToRecycleBin(path, GetOwnerHandle());
@@ -232,13 +234,18 @@ public partial class ViewerViewModel : ObservableObject
         theme = Enum.IsDefined(settings.Theme) ? settings.Theme : ThemePreference.System;
         settings.Theme = theme;
         // 文字認識のファイルは設定と同じフォルダーに置きます。検証では一時フォルダーの設定を使うため、通常の保存先に触れません。
-        Ocr = new OcrViewModel(Path.Combine(Path.GetDirectoryName(settingsStore.FilePath)!, "ocr"));
+        string settingsDirectory = Path.GetDirectoryName(settingsStore.FilePath)!;
+        Ocr = new OcrViewModel(Path.Combine(settingsDirectory, "ocr"));
         Ocr.SelectedModel = Enum.IsDefined(settings.OcrModel) ? settings.OcrModel : OcrModelKind.Small;
         settings.OcrModel = Ocr.SelectedModel;
         Ocr.PropertyChanged += Ocr_PropertyChanged;
         // 常駐の設定がオンのとき、閉じる際に PP-OCR のエンジンを手放さず、次のウィンドウへ引き継ぎます。
         Ocr.EngineCache = OcrEngineCache.Shared;
         Ocr.KeepEngine = settings.KeepOcrModelLoaded;
+        Update = update ?? new UpdateViewModel(new AppUpdateService(downloadDirectory: Path.Combine(settingsDirectory, "updates")));
+        Update.CheckForUpdatesOnStartup = settings.CheckForUpdatesOnStartup;
+        Update.GetReopenImagePath = () => CurrentImagePath;
+        Update.PropertyChanged += Update_PropertyChanged;
         playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(10),
@@ -594,6 +601,15 @@ public partial class ViewerViewModel : ObservableObject
             CancelRecognition();
             OcrResult = null;
             OcrMessage = "";
+        }
+    }
+
+    private void Update_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(UpdateViewModel.CheckForUpdatesOnStartup))
+        {
+            settings.CheckForUpdatesOnStartup = Update.CheckForUpdatesOnStartup;
+            SaveSettings();
         }
     }
 
@@ -1137,6 +1153,8 @@ public partial class ViewerViewModel : ObservableObject
         CancelRecognition();
         Ocr.PropertyChanged -= Ocr_PropertyChanged;
         Ocr.Dispose();
+        Update.PropertyChanged -= Update_PropertyChanged;
+        Update.Dispose();
         imagePrefetch.Dispose();
         PausePlayback();
         InvalidateFrameRequests();

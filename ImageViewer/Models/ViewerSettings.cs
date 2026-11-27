@@ -38,5 +38,8 @@ public class ViewerSettings
     /// <summary>メタデータを引き継げない形式も保存するかどうか。</summary>
     public bool SaveWithoutMetadata { get; set; } = false;
 
+    /// <summary>起動時に GitHub Releases から更新を自動確認するかどうか。</summary>
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
+
     public string? LastImagePath { get; set; }
 }
