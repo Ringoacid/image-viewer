@@ -36,5 +36,5 @@ if ($BuildInstaller) {
     if (-not (Test-Path -LiteralPath $IsccPath)) { throw "Inno Setup not found: $IsccPath" }
     & $IsccPath (Join-Path $PSScriptRoot 'installer\ImageViewerSetup.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
-    Write-Host 'Installer: installer\output\ImageViewerSetup_1.7.0.0.exe'
+    Write-Host 'Installer: installer\output\ImageViewerSetup_1.8.0.0.exe'
 }
