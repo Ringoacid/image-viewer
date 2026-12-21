@@ -2,20 +2,21 @@
 
 [日本語](README.md)
 
-A fast image viewer for Windows. Browse the images in a folder in the same order as File Explorer, read the text in an image on your own PC and copy it right from the image, and step through animated GIF and WebP files frame by frame.
+A light and fast image viewer for Windows. Double-click an image in File Explorer and it appears right away, even large high-resolution images at full resolution. Animated GIF and WebP files come with a seek bar and single-frame stepping, forward and back.
 
 > The user interface is currently in Japanese only.
 
-![The text recognition panel](docs/store/screenshots/02-ocr.png)
+![Stepping through a paused animated GIF frame by frame](docs/store/screenshots/03-animation.png)
 
 ## Features
 
+- **Light and fast**: With the resident mode on, an 8000×6000 JPEG you have not opened before appears in about 0.5 seconds (Windows Photos: about 0.8 seconds), and the app keeps only a few MB in RAM while it waits. See the [benchmark](docs/performance/README.md) (Japanese) for how this was measured.
+- **Animated GIF / WebP**: play and pause, seek bar, step one frame forward or back, frame number and time.
+- Text recognition (OCR) on your own PC: select and copy text right on the image. Many languages, including Japanese and English.
 - Views 22 formats, including JPEG, PNG, GIF, WebP, TIFF and BMP. Follows the EXIF orientation of photos.
 - Previous / next image in the order File Explorer shows them (sorted or grouped), full screen, zoom and pan.
-- Text recognition (OCR) for many languages, including Japanese and English. Select text directly on the image and copy it. Uses the GPU (DirectML or Vulkan) when available and falls back to the CPU.
-- Animated GIF / WebP playback with pause, seek, and single-frame stepping.
 - Save rotation and flips (JPEG keeps its pixels and only the EXIF orientation changes), move to the Recycle Bin.
-- Light and dark themes. An optional resident mode makes later launches faster.
+- Light and dark themes.
 
 ## Install
 
