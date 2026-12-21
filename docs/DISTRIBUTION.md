@@ -12,6 +12,23 @@
 | 更新の届け方 | Store が自動で届ける | アプリの更新確認（GitHub Releases）と `winget upgrade` | それぞれの仕組みで届く |
 | 機能 | 既定のアプリの自動変更と、アプリ内の更新確認を外す。サインイン時の自動起動も外す | すべて使える | GitHub 版はすべて、Store 版は一部を外す |
 
+### アプリの名前と、変えていない識別子
+
+画面、インストーラー、スタート メニュー、「インストールされているアプリ」、MSIX の表示名には、日本語の「アニメーション画像ビューアー」、英語の「Animated Image Viewer」を使います（`ImageViewer/AppInfo.cs`、`installer/ImageViewerSetup.iss` の `AppDisplayName`、`packaging/msix/Strings/`）。
+
+次の識別子は、旧名のまま変えていません。変えると、インストール済みの版からの更新で設定や関連付けが引き継がれなかったり、常駐中の旧版へパスを渡せなくなったりするためです。
+
+| 識別子 | 値 |
+| --- | --- |
+| 実行ファイル、名前空間、アセンブリ名 | `ImageViewer.exe`、`ImageViewer` |
+| インストール先と設定の保存先 | `%LOCALAPPDATA%\Programs\ImageViewer`、`%LOCALAPPDATA%\ImageViewer` |
+| インストーラーの AppId | `{13885F59-B99D-4C94-8F0F-358B90783059}`（同じ AppId なので上書きの更新になる） |
+| レジストリ | `Software\ImageViewer`、ProgId `ImageViewer.Image`、`RegisteredApplications` の値の名前 `Image Viewer`（Windows の「既定のアプリ」の項目の ID と、設定画面の URI `registeredAppUser=Image%20Viewer` に使われる） |
+| 常駐の通信の名前 | `ImageViewer.Resident.*`、`ImageViewer.Store.Resident.*` |
+| 配布物のファイル名 | `ImageViewerSetup_<版>.exe`、`ImageViewer-win-x64.zip`（インストール済みの版の更新確認がこの名前を探す） |
+
+旧名のスタート メニューのショートカット（`Image Viewer\Image Viewer.lnk`）と、デスクトップのショートカット（`Image Viewer.lnk`）は、インストーラーが更新時に消します（`[InstallDelete]`）。
+
 ### Store 版で外す機能
 
 `-p:Distribution=Store` でビルドすると `STORE_BUILD` が定義されます（`ImageViewer/AppEdition.cs`）。
@@ -20,7 +37,7 @@
 | --- | --- | --- | --- |
 | 既定のアプリの変更（UserChoice のハッシュ、設定画面の自動操作） | あり | ソースごと外す | Store の決まりに合わない。Store 版は MSIX のマニフェストで形式を登録し、利用者が Windows の設定で選ぶ |
 | GitHub Releases を見る更新確認とインストール | あり | 外す（設定の「アプリの更新」も隠す） | 更新は Store が届ける。アプリが自分を書き換えるのは Store の決まりに合わない |
-| サインイン時の自動起動（HKCU の Run） | あり | 外す（常駐そのものは使える） | MSIX ではレジストリへの書き込みが仮想化され、Run に書いても効かない。Store 版で入れるなら `windows.startupTask` を使う |
+| サインイン時の自動起動 | HKCU の Run に登録 | MSIX のスタートアップ タスク（`windows.startupTask`、`ResidentAtSignIn`）を使う | MSIX ではレジストリへの書き込みが仮想化され、Run に書いても効かない。設定の「常駐する」に合わせて有効・無効を切り替え、初回は Windows が利用者に許可を求める。利用者が Windows の設定「スタートアップ」で止めた場合、アプリからは有効にできないので、設定画面を開くか尋ねる |
 | 常駐の通信の名前 | `ImageViewer.Resident.*` | `ImageViewer.Store.Resident.*` | 両方を入れても、互いの常駐プロセスへ渡さない |
 
 ### Store に出す前に確かめること（未解決）
@@ -58,7 +75,9 @@ Store に出すときは、Partner Center の「製品 ID」の画面にある�
 
 ```powershell
 ./packaging/msix/build-msix.ps1 -IdentityName '<Package/Identity/Name>' -Publisher 'CN=<Package/Identity/Publisher>' `
-    -PublisherDisplayName '<Package/Properties/PublisherDisplayName>' -DisplayName '<予約したアプリ名>'
+    -PublisherDisplayName '<Package/Properties/PublisherDisplayName>'
 ```
+
+表示名と説明は `packaging/msix/Strings/<言語>/Resources.resw` にあり、日本語は「アニメーション画像ビューアー」、英語は「Animated Image Viewer」です。Partner Center で予約した名前と一致させてください。`-DisplayName` は、手元の確認でほかのアプリと見分けたいときだけ指定します。
 
 ロゴの PNG は `packaging/msix/Assets/` にあります。アイコン（`ImageViewer/Assets/app.svg`）を変えたら `python -I packaging/msix/render-assets.py` で作り直します（Microsoft Edge と Pillow を使います）。

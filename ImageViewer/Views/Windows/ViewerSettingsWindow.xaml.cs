@@ -15,7 +15,7 @@ public partial class ViewerSettingsWindow : Window
     {
         DataContext = viewModel;
         InitializeComponent();
-        AppVersionText.Text = $"バージョン {typeof(ViewerSettingsWindow).Assembly.GetName().Version}";
+        AppVersionText.Text = $"{AppInfo.DisplayName}  バージョン {typeof(ViewerSettingsWindow).Assembly.GetName().Version}";
         if (AppEdition.IsStore) ApplyStoreEdition();
         _ = new ViewerThemeController(this, viewModel);
     }
@@ -24,8 +24,8 @@ public partial class ViewerSettingsWindow : Window
     private void ApplyStoreEdition()
     {
         UpdateSettingsCard.Visibility = Visibility.Collapsed;
-        ResidentHelpBadge.ToolTip = "オンにすると、ウィンドウを閉じてもアプリを通知領域に残し、次に画像を開くときは常駐しているアプリがすぐ表示します。常駐中は、画像やデコーダーなどを解放して、メモリと CPU の使用量をできるだけ抑えます。Store 版は、Windows へのサインイン時には自動で起動しません。通知領域のアイコンの右クリックから終了できます。初期設定はオフです。";
-        AssociationHelpBadge.ToolTip = "対応する画像形式で Image Viewer を選べます。既定のアプリにするには、Windows の設定で、使いたい形式を選んでください。";
+        ResidentHelpBadge.ToolTip = "オンにすると、ウィンドウを閉じてもアプリを通知領域に残し、次に画像を開くときは常駐しているアプリがすぐ表示します。常駐中は、画像やデコーダーなどを解放して、メモリと CPU の使用量をできるだけ抑えます。Windows へのサインイン時にも、ウィンドウを開かずに自動で起動します（Windows の設定の「スタートアップ」で止めることもできます）。通知領域のアイコンの右クリックから終了できます。初期設定はオフです。";
+        AssociationHelpBadge.ToolTip = $"対応する画像形式で{AppInfo.DisplayName}を選べます。既定のアプリにするには、Windows の設定で、使いたい形式を選んでください。";
     }
 
     private void HelpBadge_Loaded(object sender, RoutedEventArgs e)
@@ -58,7 +58,7 @@ public partial class ViewerSettingsWindow : Window
         try { DefaultAppsSettings.Open(); }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
-            MessageBox.Show(this, $"Windowsの設定を開けませんでした。 {ex.Message}", "Image Viewer",
+            MessageBox.Show(this, $"Windowsの設定を開けませんでした。 {ex.Message}", AppInfo.DisplayName,
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

@@ -3,9 +3,10 @@ param (
     # Store に出すときは、Partner Center の「製品 ID」の画面にある値を指定します。既定値は手元の確認用です。
     [string]$IdentityName = 'ImageViewer.LocalTest',
     [string]$Publisher = 'CN=ImageViewer Local Test',
-    [string]$PublisherDisplayName = 'Image Viewer (local test)',
-    [string]$DisplayName = 'Image Viewer',
-    [string]$Description = 'A fast image viewer for Windows with on-device text recognition.',
+    [string]$PublisherDisplayName = 'Ringoacid',
+    # 空のときは Strings/<言語>/Resources.resw の名前（アニメーション画像ビューアー / Animated Image Viewer）を使います。
+    # 手元の確認で、インストール済みのほかのアプリと見分けたいときだけ指定します。
+    [string]$DisplayName,
     # 手元の仮の証明書で署名します（Store に出すパッケージは署名しなくてよく、Microsoft が署名し直します）。
     [switch]$SignWithTestCertificate,
     [string]$SdkBinPath
@@ -64,8 +65,9 @@ $replacements = [ordered]@{
     '{{IdentityName}}' = ConvertTo-XmlText $IdentityName
     '{{Publisher}}' = ConvertTo-XmlText $Publisher
     '{{PublisherDisplayName}}' = ConvertTo-XmlText $PublisherDisplayName
-    '{{DisplayName}}' = ConvertTo-XmlText $DisplayName
-    '{{Description}}' = ConvertTo-XmlText $Description
+    '{{DisplayName}}' = if ($DisplayName) { ConvertTo-XmlText $DisplayName } else { 'ms-resource:AppDisplayName' }
+    '{{Description}}' = 'ms-resource:AppDescription'
+    '{{StartupTaskDisplayName}}' = 'ms-resource:StartupTaskDisplayName'
     '{{Version}}' = $version
     '{{FileTypes}}' = $fileTypes
 }
@@ -73,14 +75,17 @@ foreach ($key in $replacements.Keys) { $manifest = $manifest.Replace($key, $repl
 [IO.File]::WriteAllText((Join-Path $layoutPath 'AppxManifest.xml'), $manifest, [Text.UTF8Encoding]::new($false))
 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Assets') -Destination (Join-Path $layoutPath 'Assets') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Strings') -Destination (Join-Path $layoutPath 'Strings') -Recurse -Force
 
-# 拡大率ごとのロゴを選べるよう、resources.pri を作ります。
+# 拡大率ごとのロゴと、言語ごとの名前を選べるよう、resources.pri を作ります。
 $priConfig = Join-Path $outputRoot 'priconfig.xml'
-& $makepri createconfig /cf $priConfig /dq ja-JP /pv 10.0.0 /o | Out-Null
+& $makepri createconfig /cf $priConfig /dq ja-JP_en-US /pv 10.0.0 /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'makepri createconfig failed.' }
 & $makepri new /pr $layoutPath /cf $priConfig /mn (Join-Path $layoutPath 'AppxManifest.xml') /of (Join-Path $layoutPath 'resources.pri') /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'makepri new failed.' }
 Remove-Item -LiteralPath $priConfig
+# 文字列は resources.pri に入るので、元の .resw はパッケージに含めません。
+Remove-Item -LiteralPath (Join-Path $layoutPath 'Strings') -Recurse -Force
 
 & $makeappx pack /d $layoutPath /p $packagePath /o
 if ($LASTEXITCODE -ne 0) { throw 'makeappx pack failed.' }
@@ -91,7 +96,7 @@ if ($SignWithTestCertificate) {
         Select-Object -First 1
     if (-not $cert) {
         $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -KeyUsage DigitalSignature `
-            -FriendlyName 'Image Viewer MSIX local test' -CertStoreLocation Cert:\CurrentUser\My `
+            -FriendlyName 'Animated Image Viewer MSIX local test' -CertStoreLocation Cert:\CurrentUser\My `
             -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}') -NotAfter (Get-Date).AddMonths(3)
     }
     & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $packagePath

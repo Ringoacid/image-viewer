@@ -6,7 +6,7 @@
 
 ## 日本語
 
-Image Viewer（以下「このアプリ」）は、Windows の中で画像を表示し、文字を読み取るアプリです。このアプリは、利用者の画像や個人情報を作者やほかの誰かへ送りません。
+アニメーション画像ビューアー（英語名 Animated Image Viewer。以下「このアプリ」）は、Windows の中で画像を表示し、文字を読み取るアプリです。このアプリは、利用者の画像や個人情報を作者やほかの誰かへ送りません。
 
 ### 集めない情報
 
@@ -39,7 +39,7 @@ Image Viewer（以下「このアプリ」）は、Windows の中で画像を表
 
 ## English
 
-Image Viewer ("the app") is a Windows app for viewing images and recognizing text in them. The app does not send your images or personal information to the author or to anyone else.
+Animated Image Viewer ("the app"; Japanese name: アニメーション画像ビューアー) is a Windows app for viewing images and recognizing text in them. The app does not send your images or personal information to the author or to anyone else.
 
 ### Information we do not collect
 

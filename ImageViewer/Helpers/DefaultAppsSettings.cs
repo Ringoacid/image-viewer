@@ -11,8 +11,8 @@ public static class DefaultAppsSettings
         string uri = "ms-settings:defaultapps";
         using var registeredApps = Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications");
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22631)
-            && registeredApps?.GetValue("Image Viewer") is string)
-            uri += "?registeredAppUser=" + Uri.EscapeDataString("Image Viewer");
+            && registeredApps?.GetValue(AppInfo.RegisteredName) is string)
+            uri += "?registeredAppUser=" + Uri.EscapeDataString(AppInfo.RegisteredName);
 
         Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
     }

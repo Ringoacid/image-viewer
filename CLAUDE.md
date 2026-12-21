@@ -24,6 +24,8 @@ pwsh -NoProfile -File ./release.ps1 -BuildInstaller
 
 ソースは`ImageViewer/`に置き、名前空間とアセンブリ名は`ImageViewer`を使用しています。ソリューションは`ImageViewer.sln`、プロジェクトは`ImageViewer/ImageViewer.csproj`です。起動画面は`ViewerWindow`です。
 
+アプリの表示名は「アニメーション画像ビューアー」（英語は「Animated Image Viewer」）で、`AppInfo`にまとめています。実行ファイル、設定の保存先、レジストリ、常駐の通信の名前などの識別子は、旧名の`ImageViewer`／`Image Viewer`のままです（理由と一覧は`docs/DISTRIBUTION.md`）。
+
 XAMLのpack URIには、名前空間ではなくアセンブリ名を使います。たとえばテーマの参照先は`pack://application:,,,/ImageViewer;component/Themes/ViewerTheme.xaml`です。
 
 ## WPFの画面と検証
@@ -72,7 +74,7 @@ PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppの
 
 ## 常駐（起動の高速化）
 
-設定の`ResidentMode`をオンにすると、最後のウィンドウを閉じてもプロセスを残します（`Helpers/Resident/`）。既定はオフで、オフのときはこれまでどおり最後のウィンドウを閉じると終了します。入口は`Program.Main`で、`StartupObject`に指定しています。WPFの`App`を作る前に`ResidentProtocol.TryForward`で、常駐中のプロセスだけが持つ名前付きミューテックスの有無を確かめ、あれば名前付きパイプでフルパスを渡して終了します。常駐していなければミューテックスを調べるだけなので、通常の起動に待ち時間は加わりません。`--`で始まる引数（関連付けの変更など）は転送せず、通常の起動処理に任せます。
+設定の`ResidentMode`をオンにすると、最後のウィンドウを閉じてもプロセスを残します（`Helpers/Resident/`）。既定はオフで、オフのときはこれまでどおり最後のウィンドウを閉じると終了します。入口は`Program.Main`で、`StartupObject`に指定しています。WPFの`App`を作る前に`ResidentProtocol.TryForward`で、常駐中のプロセスだけが持つ名前付きミューテックスの有無を確かめ、あれば名前付きパイプでフルパスを渡して終了します。常駐していなければミューテックスを調べるだけなので、通常の起動に待ち時間は加わりません。`--`で始まる引数（関連付けの変更など）は転送せず、通常の起動処理に任せます。転送しなかったときは、`StartupImageDecode`が渡された画像のデコードを背景で始め、WPFとウィンドウの準備と並行させます（常駐なしの起動で約0.25〜0.5秒短くなります）。最初に開く画像が同じで、ファイルが変わっていないときだけ使います。
 
 常駐側は、要求のたびに`ViewerWindow`を新しく作ります（従来どおり、開くたびに別のウィンドウになります）。ウィンドウを閉じると画像もデコーダーも通常どおり解放され、すべて閉じて1.5秒たつと`ResidentService.TrimMemory`がGCとワーキングセットの縮小を行います。待機中にタイマーは動かしません。通知領域のアイコンは`Shell_NotifyIcon`を直接呼びます。受け口は非表示のトップレベルウィンドウで、メッセージ専用ウィンドウにはしません（`TaskbarCreated`や、インストーラーの再起動マネージャーからの`WM_ENDSESSION`が届かないためです）（Windows Formsを参照すると、ImplicitUsingsで型が衝突するためです）。サインイン時の自動起動は、設定画面で利用者が切り替えたときだけ、HKCUのRunに`ImageViewer.exe --resident`を登録または削除します。`dotnet run`など別の実行ファイルからは登録しません。
 
@@ -86,4 +88,4 @@ PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppの
 
 ## Microsoft Store 版（MSIX）
 
-`-p:Distribution=Store`でビルドすると`STORE_BUILD`が定義され、`AppEdition.IsStore`が真になります。`Helpers/Associations/`はソースごと外し、GitHub Releasesの更新確認とHKCUのRunへの自動起動の登録は`AppEdition`で止めます。常駐の通信の名前も`ImageViewer.Store.*`に変えます。MSIXは`packaging/msix/build-msix.ps1`で作ります（`dist/msix/`）。ViewerChecksは通常の構成だけで実行します。違いと手順は`docs/DISTRIBUTION.md`にまとめています。
+`-p:Distribution=Store`でビルドすると`STORE_BUILD`が定義され、`AppEdition.IsStore`が真になります。`Helpers/Associations/`はソースごと外し、GitHub Releasesの更新確認は`AppEdition`で止めます。常駐の通信の名前も`ImageViewer.Store.*`に変えます。サインイン時の常駐は、HKCUのRunの代わりにMSIXのスタートアップ タスク（`StoreStartupTask`）を使い、その起動では引数を`--resident`に置き換えます（`Program.Main`）。MSIXは`packaging/msix/build-msix.ps1`で作ります（`dist/msix/`）。ViewerChecksは通常の構成だけで実行します。違いと手順は`docs/DISTRIBUTION.md`にまとめています。

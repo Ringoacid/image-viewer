@@ -1,4 +1,6 @@
-# Image Viewer
+# Animated Image Viewer
+
+Japanese name: アニメーション画像ビューアー
 
 [日本語](README.md)
 
@@ -11,7 +13,7 @@ An image viewer for Windows that lets you scrub animated GIF and WebP files with
 ## Features
 
 - **Animated GIF / WebP**: play and pause, jump anywhere with the seek bar, step one frame forward or back, frame number and time.
-- **Light and fast**: With the resident mode on, an 8000×6000 JPEG you have not opened before appears in about 0.5 seconds (Windows Photos: about 0.8 seconds), and the app keeps only a few MB in RAM while it waits. Large high-resolution images open at full resolution. See the [benchmark](docs/performance/README.md) (Japanese) for how this was measured.
+- **Light and fast**: With the resident mode on, an 8000×6000 JPEG you have not opened before appears in about 0.5 seconds (Windows Photos: about 0.9 seconds). Even without the resident mode, an 8000×6000 PNG (about 100 MB) appears in about 0.85 seconds (Photos: about 1.3 seconds). While it waits in the background, the app keeps only a few MB in RAM. Large high-resolution images open at full resolution. See the [benchmark](docs/performance/README.md) (Japanese) for how this was measured.
 - Text recognition (OCR) on your own PC: select and copy text right on the image. Many languages, including Japanese and English.
 - Views 22 formats, including JPEG, PNG, GIF, WebP, TIFF and BMP. Follows the EXIF orientation of photos.
 - Previous / next image in the order File Explorer shows them (sorted or grouped), full screen, zoom and pan.
@@ -22,7 +24,7 @@ An image viewer for Windows that lets you scrub animated GIF and WebP files with
 
 | Channel | How |
 | --- | --- |
-| Installer (GitHub Releases) | Run `ImageViewerSetup_<version>.exe`. During setup you can choose which file types should open with Image Viewer by default. |
+| Installer (GitHub Releases) | Run `ImageViewerSetup_<version>.exe`. During setup you can choose which file types should open with Animated Image Viewer by default. |
 | Portable (GitHub Releases) | Extract `ImageViewer-win-x64.zip` and run `ImageViewer.exe`. |
 | Microsoft Store | Coming. The Store edition does not change default apps by itself and has no in-app update check; the Store delivers updates. |
 
@@ -62,4 +64,4 @@ The Store edition is built with `-p:Distribution=Store`. See [docs/DISTRIBUTION.
 
 ## License
 
-Image Viewer is released under the [MIT License](LICENSE). `UserChoiceHash.cs`, which is used only to set default apps in the GitHub edition, is ported from Mozilla code and is under the Mozilla Public License 2.0. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the components the app uses.
+Animated Image Viewer is released under the [MIT License](LICENSE). `UserChoiceHash.cs`, which is used only to set default apps in the GitHub edition, is ported from Mozilla code and is under the Mozilla Public License 2.0. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the components the app uses.

@@ -118,7 +118,7 @@ public partial class ViewerViewModel : ObservableObject
 
     /// <summary>ごみ箱へ移動する前の確認。引数はファイル名で、移動する場合に true を返します。ウィンドウが所有者を指定して差し替えます。</summary>
     internal Func<string, bool> ConfirmDeletion { get; set; } = name => MessageBox.Show(
-        DeletionQuestion(name), "Image Viewer", MessageBoxButton.YesNo, MessageBoxImage.Question,
+        DeletionQuestion(name), AppInfo.DisplayName, MessageBoxButton.YesNo, MessageBoxImage.Question,
         MessageBoxResult.Yes) == MessageBoxResult.Yes;
 
     /// <summary>ごみ箱へ移動する処理。取り消した場合は false を返します。検証では差し替えて、利用者のごみ箱に送りません。</summary>
@@ -172,8 +172,8 @@ public partial class ViewerViewModel : ObservableObject
     }
     /// <summary>同じフォルダーに移動先の画像があるかどうか。読み込み中も変化しません。</summary>
     public bool HasMultipleImages => imagePaths.Length > 1;
-    public string FileName => CurrentImagePath is null ? "Image Viewer" : Path.GetFileName(CurrentImagePath);
-    public string WindowTitle => CurrentImagePath is null ? "Image Viewer" : $"{FileName} — Image Viewer";
+    public string FileName => CurrentImagePath is null ? AppInfo.DisplayName : Path.GetFileName(CurrentImagePath);
+    public string WindowTitle => CurrentImagePath is null ? AppInfo.DisplayName : $"{FileName} — {AppInfo.DisplayName}";
     public bool ShowAnimationFirstFrame
     {
         get => !PlayAnimations;
@@ -403,7 +403,9 @@ public partial class ViewerViewModel : ObservableObject
             if (index < 0) throw new IOException("画像ファイルが移動または削除されました。");
             StatusMessage = "画像を読み込み中…";
             bool decodeAnimation = PlayAnimations;
-            var bitmap = await DecodeAsync(paths[index], decodeAnimation);
+            // 起動時に渡された画像は、Program.Main が始めた読み込みの結果を使います。
+            var bitmap = await StartupImageDecode.TakeAsync(paths[index], decodeAnimation)
+                ?? await DecodeAsync(paths[index], decodeAnimation);
             if (isClosed) { bitmap.Dispose(); return; }
             imagePaths = paths;
             SetCurrentImage(index, bitmap, decodeAnimation);

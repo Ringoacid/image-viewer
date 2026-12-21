@@ -12,11 +12,16 @@
     <!-- 常駐しているプロセスへの受け渡しを、WPF を読み込む前に行うため、独自の Main（Program.cs）を使います。 -->
     <StartupObject>ImageViewer.Program</StartupObject>
     <RootNamespace>ImageViewer</RootNamespace>
-    <Product>Image Viewer</Product>
-    <Description>Windows向け画像ビューア</Description>
+    <Product>アニメーション画像ビューアー</Product>
+    <Description>アニメーション画像ビューアー</Description>
     <Version>1.8.0</Version>
     <AssemblyVersion>1.8.0.0</AssemblyVersion>
     <FileVersion>1.8.0.0</FileVersion>
+    <!--
+      配布物（release.ps1 と build-msix.ps1 の RID を指定した発行）は ReadyToRun で事前にコンパイルし、
+      常駐していないときの起動で JIT にかかる時間を減らします。測り方と結果は docs/performance/README.md にあります。
+    -->
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
   </PropertyGroup>
 
   <!--
@@ -26,6 +31,9 @@
   -->
   <PropertyGroup Condition="'$(Distribution)' == 'Store'">
     <DefineConstants>$(DefineConstants);STORE_BUILD</DefineConstants>
+    <!-- サインイン時の常駐（StartupTask）に Windows Runtime の API を使うため、Store 版だけ Windows 10 の SDK を参照します。 -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
   </PropertyGroup>
   <ItemGroup Condition="'$(Distribution)' == 'Store'">
     <Compile Remove="Helpers\Associations\**\*.cs" />

@@ -1,6 +1,6 @@
 # Microsoft Store の掲載内容の下書き
 
-Partner Center の「ストア登録情報」に貼る文の下書きです。アプリ名は仮に「Image Viewer」としています（名前は未定）。アプリの画面は日本語だけなので、英語の掲載文にもそのことを書いています。
+Partner Center の「ストア登録情報」に貼る文の下書きです。アプリ名は日本語が「アニメーション画像ビューアー」、英語が「Animated Image Viewer」です（Partner Center で両方を予約し、言語ごとの掲載情報に使います）。アプリの画面は日本語だけなので、英語の掲載文にもそのことを書いています。
 
 - プライバシーポリシーの URL: リポジトリを公開した後の `https://github.com/Ringoacid/image-viewer/blob/main/docs/PRIVACY.md`
 - サポートの URL: `https://github.com/Ringoacid/image-viewer/issues`
@@ -13,9 +13,9 @@ Partner Center の「ストア登録情報」に貼る文の下書きです。�
 
 ### 説明（Description）
 
-Image Viewer は、アニメーション GIF / WebP をシークバーで好きな位置へ動かし、一時停止して 1 コマずつ進めたり戻したりできる画像ビューアです。いま何コマ目か、何秒目かも表示するので、気になる場面で止めて、じっくり確かめられます。GIF も WebP も同じ操作で扱えます。
+アニメーション画像ビューアーは、アニメーション GIF / WebP をシークバーで好きな位置へ動かし、一時停止して 1 コマずつ進めたり戻したりできる画像ビューアです。いま何コマ目か、何秒目かも表示するので、気になる場面で止めて、じっくり確かめられます。GIF も WebP も同じ操作で扱えます。
 
-軽くて速いのも特長です。エクスプローラーで画像をダブルクリックすると、すぐに表示します。常駐をオンにしておけば、初めて開く 8000×6000 の JPEG でも約 0.5 秒で表示します（同じ PC で Windows のフォトは約 0.8 秒）。常駐して待っている間に RAM に置くのは数 MB だけです。高画質の大きな画像も、縮小せず元の解像度のまま開きます。
+軽くて速いのも特長です。エクスプローラーで画像をダブルクリックすると、すぐに表示します。常駐をオンにしておけば、初めて開く 8000×6000 の JPEG でも約 0.5 秒で表示します（同じ PC で Windows のフォトは約 0.9 秒）。常駐しなくても、約 100 MB の PNG を約 0.85 秒で表示します（フォトは約 1.3 秒）。常駐して待っている間に RAM に置くのは数 MB だけです。高画質の大きな画像も、縮小せず元の解像度のまま開きます。
 
 画像の中の文字を、この PC の中で読み取ってコピーすることもできます。フォルダーの画像は、エクスプローラーで並べた順のまま ← → キーで切り替えられます。
 
@@ -59,9 +59,9 @@ Microsoft Store での最初の版です。
 
 ### Description
 
-Image Viewer lets you scrub animated GIF and WebP files with a seek bar, pause them, and step one frame forward or back. The current frame number and time are always shown, so you can stop at exactly the moment you want to inspect. GIF and WebP work the same way. The app's interface is in Japanese.
+Animated Image Viewer lets you scrub animated GIF and WebP files with a seek bar, pause them, and step one frame forward or back. The current frame number and time are always shown, so you can stop at exactly the moment you want to inspect. GIF and WebP work the same way. The app's interface is in Japanese.
 
-It is also light and fast. Double-click an image in File Explorer and it appears right away. With the resident mode on, even an 8000×6000 JPEG you have not opened before appears in about 0.5 seconds (Windows Photos takes about 0.8 seconds on the same PC), and the app keeps only a few MB in RAM while it waits. Large high-resolution images open at full resolution, not a scaled-down preview.
+It is also light and fast. Double-click an image in File Explorer and it appears right away. With the resident mode on, even an 8000×6000 JPEG you have not opened before appears in about 0.5 seconds (Windows Photos takes about 0.9 seconds on the same PC). Even without the resident mode, a 100 MB PNG appears in about 0.85 seconds (Photos: about 1.3 seconds). While it waits in the background, the app keeps only a few MB in RAM. Large high-resolution images open at full resolution, not a scaled-down preview.
 
 You can also read the text in an image on your own PC and copy it, and move through a folder with the arrow keys in the same order File Explorer shows it.
 

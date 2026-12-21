@@ -1,16 +1,20 @@
 ; ランタイム同梱の画像ビューア用インストーラー
-#define MyAppName "Image Viewer"
+; 画面に出す名前は、インストール時の言語に合わせて {cm:AppDisplayName}（アニメーション画像ビューアー / Animated Image Viewer）を使います。
+; RegisteredName は RegisteredApplications の値の名前で、画面に出ない識別子です。1.8 以前の登録を引き継ぐため変えません。
+#define RegisteredName "Image Viewer"
 #define MyAppVersion "1.8.0.0"
 #define BuildOutput "..\dist\ImageViewer-win-x64"
 
 [Setup]
 AppId={{13885F59-B99D-4C94-8F0F-358B90783059}
-AppName={#MyAppName}
+AppName={cm:AppDisplayName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} {#MyAppVersion}
-AppPublisher=Image Viewer
+AppVerName={cm:AppDisplayName} {#MyAppVersion}
+AppPublisher=Ringoacid
 DefaultDirName={localappdata}\Programs\ImageViewer
-DefaultGroupName={#MyAppName}
+DefaultGroupName={cm:AppDisplayName}
+; 1.8 以前は「Image Viewer」フォルダーに入れていました。前のフォルダーを引き継がず、新しい名前のフォルダーを作ります。
+UsePreviousGroup=no
 DisableProgramGroupPage=yes
 LicenseFile=..\ImageViewer\LICENSE
 InfoAfterFile=..\ImageViewer\ThirdPartyNotices.md
@@ -24,7 +28,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 PrivilegesRequired=lowest
 MinVersion=10.0
-UninstallDisplayName={#MyAppName}
+UninstallDisplayName={cm:AppDisplayName}
 UninstallDisplayIcon={app}\ImageViewer.exe,0
 ChangesAssociations=yes
 
@@ -38,53 +42,61 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#BuildOutput}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; 1.8 以前の名前（Image Viewer）のショートカットを、更新のときに消します。
+Type: files; Name: "{userprograms}\Image Viewer\Image Viewer.lnk"
+Type: dirifempty; Name: "{userprograms}\Image Viewer"
+Type: files; Name: "{autodesktop}\Image Viewer.lnk"
+
 [UninstallDelete]
 ; 文字認識を使った場合にダウンロードしたファイル（モデルにより約42MB〜約1GB）です。設定ファイルは残します。
 Type: filesandordirs; Name: "{localappdata}\ImageViewer\ocr"
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\ImageViewer.exe"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\ImageViewer.exe"; Tasks: desktopicon
+Name: "{group}\{cm:AppDisplayName}"; Filename: "{app}\ImageViewer.exe"
+Name: "{autodesktop}\{cm:AppDisplayName}"; Filename: "{app}\ImageViewer.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\ImageViewer.exe"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ImageViewer.exe"; Description: "{cm:LaunchProgram,{cm:AppDisplayName}}"; Flags: nowait postinstall skipifsilent
 Filename: "{code:GetDefaultAppsUri}"; Description: "{cm:OpenDefaultApps}"; Flags: shellexec postinstall skipifsilent unchecked
 
 [CustomMessages]
+japanese.AppDisplayName=アニメーション画像ビューアー
+english.AppDisplayName=Animated Image Viewer
 japanese.OpenDefaultApps=画像の関連付けを Windows の「既定のアプリ」で設定する
 english.OpenDefaultApps=Choose image associations in Windows Default apps
 japanese.AssociationsTitle=画像ファイルの関連付け
 english.AssociationsTitle=Image file associations
-japanese.AssociationsDescription=Image Viewerで開く画像形式を選んでください。
-english.AssociationsDescription=Choose which image types to open with Image Viewer.
-japanese.AssociationsPrompt=チェックした拡張子の既定のアプリを、インストール時にImage Viewerへ変更します。必要に応じてWindowsの設定画面が開き、自動で操作されます。
-english.AssociationsPrompt=Setup will make Image Viewer the default app for checked extensions. Windows Settings may open and be operated automatically.
+japanese.AssociationsDescription=アニメーション画像ビューアーで開く画像形式を選んでください。
+english.AssociationsDescription=Choose which image types to open with Animated Image Viewer.
+japanese.AssociationsPrompt=チェックした拡張子の既定のアプリを、インストール時にアニメーション画像ビューアーへ変更します。必要に応じてWindowsの設定画面が開き、自動で操作されます。
+english.AssociationsPrompt=Setup will make Animated Image Viewer the default app for checked extensions. Windows Settings may open and be operated automatically.
 japanese.AssociationsSelectAll=すべて選択(&A)
 english.AssociationsSelectAll=Select &all
 japanese.AssociationsClearAll=すべて解除(&C)
 english.AssociationsClearAll=&Clear all
 japanese.AssociationsNone=既定のアプリを変更しない
 english.AssociationsNone=Keep current default apps
-japanese.AssociationsFailed=次の形式をImage Viewerに関連付けできませんでした。インストール完了画面からWindowsの「既定のアプリ」を開いて設定できます。
-english.AssociationsFailed=Some selected types could not be assigned to Image Viewer. You can open Windows Default apps from the final setup page.
+japanese.AssociationsFailed=次の形式をアニメーション画像ビューアーに関連付けできませんでした。インストール完了画面からWindowsの「既定のアプリ」を開いて設定できます。
+english.AssociationsFailed=Some selected types could not be assigned to Animated Image Viewer. You can open Windows Default apps from the final setup page.
 japanese.AssociationsLaunchFailed=関連付け処理を起動できませんでした。
 english.AssociationsLaunchFailed=The association helper could not be started.
 
 [Registry]
 ; 全形式を候補として登録します。選択された形式の既定変更は配置後の補助処理で行います。
 ; このセクションでは既存の拡張子既定値と UserChoice を変更しません。
-Root: HKCU; Subkey: "Software\Classes\ImageViewer.Image"; ValueType: string; ValueName: ""; ValueData: "Image Viewer Image"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ImageViewer.Image"; ValueType: string; ValueName: ""; ValueData: "{cm:AppDisplayName}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\ImageViewer.Image\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\ImageViewer.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\ImageViewer.Image\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ImageViewer.exe"" ""%1"""
-Root: HKCU; Subkey: "Software\Classes\ImageViewer.Image\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"
-Root: HKCU; Subkey: "Software\Classes\ImageViewer.Image\Application"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Windows 向け画像ビューア"
-Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ImageViewer.Image\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{cm:AppDisplayName}"
+Root: HKCU; Subkey: "Software\Classes\ImageViewer.Image\Application"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "アニメーション GIF / WebP のコマ送りができる Windows 用画像ビューアー"
+Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{cm:AppDisplayName}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\ImageViewer.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ImageViewer.exe"" ""%1"""
-Root: HKCU; Subkey: "Software\ImageViewer\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\ImageViewer\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "画像の拡大・縮小と同じフォルダー内の画像切り替えができる Windows 用画像ビューア"
+Root: HKCU; Subkey: "Software\ImageViewer\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{cm:AppDisplayName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\ImageViewer\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "アニメーション GIF / WebP のシークとコマ送り、大きな画像の高速表示、文字の読み取りができる Windows 用画像ビューアー"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\ImageViewer.exe"",0"
-Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: "Software\ImageViewer\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#RegisteredName}"; ValueData: "Software\ImageViewer\Capabilities"; Flags: uninsdeletevalue
 ; 常駐の設定をオンにすると、アプリがサインイン時の自動起動を登録します。インストール時には作らず、アンインストール時に削除だけします。
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ImageViewer"; Flags: uninsdeletevalue dontcreatekey
 

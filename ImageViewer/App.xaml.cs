@@ -15,18 +15,22 @@ namespace ImageViewer;
 /// </summary>
 public partial class App : Application
 {
+    /// <summary>Program.Main が受け取った引数。Store 版のサインイン時の起動では、常駐の引数に置き換えています。</summary>
+    internal static string[]? LaunchArguments { get; set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        string[] args = LaunchArguments ?? e.Args;
 #if !STORE_BUILD
         // 既定のアプリの変更は GitHub 版だけの機能です。Store 版では MSIX のマニフェストで形式を登録します。
-        if (AssociationCommandLine.TryRun(e.Args, out int exitCode))
+        if (AssociationCommandLine.TryRun(args, out int exitCode))
         {
             Shutdown(exitCode);
             return;
         }
 #endif
-        bool residentLaunch = e.Args.Length == 1 && e.Args[0].Equals(ResidentProtocol.ResidentSwitch, StringComparison.OrdinalIgnoreCase);
+        bool residentLaunch = args.Length == 1 && args[0].Equals(ResidentProtocol.ResidentSwitch, StringComparison.OrdinalIgnoreCase);
         var store = new ViewerSettingsStore();
         ViewerSettings settings;
         try { settings = store.Load(); }
@@ -44,6 +48,6 @@ public partial class App : Application
             if (!settings.ResidentMode || !canBeResident) Shutdown();
             return;
         }
-        ResidentService.OpenViewer(e.Args.Length > 0 ? e.Args[0] : null);
+        ResidentService.OpenViewer(args.Length > 0 ? args[0] : null);
     }
 }

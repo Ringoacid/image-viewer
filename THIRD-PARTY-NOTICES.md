@@ -1,6 +1,6 @@
 # Third-party notices / サードパーティのライセンス表示
 
-Image Viewer is released under the [MIT License](LICENSE). It includes or uses the components below.
+Animated Image Viewer (アニメーション画像ビューアー) is released under the [MIT License](LICENSE). It includes or uses the components below.
 The full Japanese notice, including license texts, is in [ImageViewer/ThirdPartyNotices.md](ImageViewer/ThirdPartyNotices.md), which ships with the app as `ThirdPartyNotices.md`.
 License files bundled with the app are in [ImageViewer/ThirdPartyLicenses/](ImageViewer/ThirdPartyLicenses/).
 
@@ -26,7 +26,7 @@ Image Viewer は [MIT License](LICENSE) で公開しています。次の部品�
 | Clipper 6.4.2 `ClipperOffset` (round join only) | Boost Software License 1.0 | `PaddleOcrEngine.Unclip`. © 2010-2017 Angus Johnson |
 | PaddleOCR / RapidOCR pre- and post-processing (reimplemented in C#) | Apache-2.0 | `ImageViewer/Helpers/Ocr/` |
 
-MPL-2.0 applies file by file. Only `UserChoiceHash.cs` is under MPL-2.0; the rest of Image Viewer stays under the MIT License.
+MPL-2.0 applies file by file. Only `UserChoiceHash.cs` is under MPL-2.0; the rest of Animated Image Viewer stays under the MIT License.
 
 MPL-2.0 はファイル単位で効きます。MPL-2.0 なのは `UserChoiceHash.cs` だけで、ほかは MIT License のままです。GitHub 版の配布物には、このファイルのソースと MPL-2.0 の全文を同梱しています。Microsoft Store 版には、このコードを含めません。
 

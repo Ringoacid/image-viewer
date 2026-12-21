@@ -100,7 +100,7 @@ internal sealed class TrayIcon : IDisposable
         if (menu == IntPtr.Zero) return;
         try
         {
-            AppendMenu(menu, MF_STRING, MenuOpen, "Image Viewer を開く");
+            AppendMenu(menu, MF_STRING, MenuOpen, $"{AppInfo.DisplayName}を開く");
             AppendMenu(menu, MF_SEPARATOR, 0, null);
             AppendMenu(menu, MF_STRING, MenuExit, "常駐を終了");
             GetCursorPos(out var point);

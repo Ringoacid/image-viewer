@@ -171,7 +171,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
                 if (!silentOnFailure)
                 {
                     string via = result.LatestRelease?.Source == AppUpdateSource.GhCli ? "（gh コマンド経由）" : "";
-                    StatusMessage = $"お使いの Image Viewer {CurrentVersionText} は最新です{via}。";
+                    StatusMessage = $"お使いの{AppInfo.DisplayName} {CurrentVersionText} は最新です{via}。";
                 }
             }
         }

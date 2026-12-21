@@ -1,5 +1,5 @@
 <!--
-    Image Viewer の共通テーマ。
+    アニメーション画像ビューアーの共通テーマ。
     追加の UI ライブラリを使わず、WPF 標準コントロールの最小限のテンプレートだけで構成します。
     アイコンは Windows に標準搭載の Segoe Fluent Icons（Windows 11）/ Segoe MDL2 Assets（Windows 10）を使います。
 -->

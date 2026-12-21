@@ -79,8 +79,11 @@ public static class WindowsSettingsAssociationAutomation
 #endif
 
     /// <summary>Windows の選択画面で、明示的に要求された形式の既定アプリを変更します。</summary>
+    /// <remarks>
+    /// 選択画面の候補は、インストーラーが登録した表示名（インストール時の言語で「アニメーション画像ビューアー」か「Animated Image Viewer」）で探します。
+    /// </remarks>
     internal static IReadOnlyList<AssociationResult> Apply(IReadOnlyList<string> extensions)
-        => ApplyCore(extensions, "Image Viewer", DefaultImageAssociations.ProgId);
+        => ApplyCore(extensions, DefaultImageAssociations.RegisteredDisplayName(), DefaultImageAssociations.ProgId);
 
 #if DEBUG
     /// <summary>同じ操作を既存の既定アプリに戻す検証にも利用します。CLI から任意アプリは指定できません。</summary>

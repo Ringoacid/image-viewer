@@ -5,7 +5,8 @@
   Image Viewer（MSIX）は、関連付けから起動されたときと同じく、AUMID を指定してファイルの場所を引数で渡します（IApplicationActivationManager）。
   Windows のフォトは、フォトが用意している ms-photos:viewer?fileName=... を開きます。
   そのうえで、
-  前面のウィンドウの中央が、make-large-images.py が描いた赤紫の円の色になるまでを測ります。
+  そのアプリのウィンドウの中央が、make-large-images.py が描いた赤紫の円の色になるまでを測ります。
+  ウィンドウの中身は PrintWindow で描かせて読むので、ほかのウィンドウが前面にあっても測れます（2 ms ごとに調べます）。
   既定のアプリ（関連付け）は変更しません。
 
   例:
@@ -66,9 +67,9 @@ public static class OpenTimer
 
     public static IntPtr LastWindow;
 
-    /// <summary>ファイルを渡してアプリを起動し、前面のウィンドウの中央が目印の色になるまでのミリ秒を返します。</summary>
+    /// <summary>ファイルを渡してアプリを起動し、そのアプリのウィンドウの中央が目印の色になるまでのミリ秒を返します。</summary>
     /// <param name="aumid">MSIX のアプリの AUMID。ファイルの場所を引数で渡します（関連付けから起動されたデスクトップ アプリと同じ渡し方）。空のときは uri をシェルで開きます。</param>
-    public static double Measure(string aumid, string uri, string path, string processName, int r, int g, int b, int timeoutMs)
+    public static double Measure(string aumid, string uri, string path, string processName, string pathPrefix, int r, int g, int b, int timeoutMs)
     {
         var watch = Stopwatch.StartNew();
         if (!string.IsNullOrEmpty(aumid))
@@ -82,38 +83,74 @@ public static class OpenTimer
         {
             Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
         }
-        IntPtr screen = GetDC(IntPtr.Zero);
-        try
+        while (watch.ElapsedMilliseconds < timeoutMs)
         {
-            while (watch.ElapsedMilliseconds < timeoutMs)
+            foreach (IntPtr hwnd in FindWindows(processName, pathPrefix))
             {
-                IntPtr hwnd = GetForegroundWindow();
-                uint owner;
-                GetWindowThreadProcessId(hwnd, out owner);
-                string name = "";
-                try { name = Process.GetProcessById((int)owner).ProcessName; } catch (ArgumentException) { }
-                if (string.Equals(name, processName, StringComparison.OrdinalIgnoreCase))
+                if (CenterMatches(hwnd, r, g, b))
                 {
-                    RECT rect;
-                    GetWindowRect(hwnd, out rect);
-                    int cx = (rect.Left + rect.Right) / 2, cy = (rect.Top + rect.Bottom) / 2;
-                    uint c = GetPixel(screen, cx, cy);
-                    int pr = (int)(c & 0xFF), pg = (int)((c >> 8) & 0xFF), pb = (int)((c >> 16) & 0xFF);
-                    if (Math.Abs(pr - r) < 40 && Math.Abs(pg - g) < 40 && Math.Abs(pb - b) < 40)
-                    {
-                        LastWindow = hwnd;
-                        return watch.Elapsed.TotalMilliseconds;
-                    }
+                    LastWindow = hwnd;
+                    return watch.Elapsed.TotalMilliseconds;
                 }
-                // シェルの起動処理はこのスレッドのメッセージで進むため、待つ間もメッセージを処理します。
-                PumpMessages();
-                System.Threading.Thread.Sleep(2);
             }
-            return -1;
+            // シェルの起動処理はこのスレッドのメッセージで進むため、待つ間もメッセージを処理します。
+            PumpMessages();
+            System.Threading.Thread.Sleep(2);
         }
-        finally
+        return -1;
+    }
+
+    delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+
+    /// <summary>対象のアプリの、表示中でタイトルのあるトップレベル ウィンドウを探します。</summary>
+    static System.Collections.Generic.List<IntPtr> FindWindows(string processName, string pathPrefix)
+    {
+        var found = new System.Collections.Generic.List<IntPtr>();
+        EnumWindows((hwnd, _) =>
         {
-            ReleaseDC(IntPtr.Zero, screen);
+            if (!IsWindowVisible(hwnd) || GetWindowTextLength(hwnd) == 0) return true;
+            uint owner;
+            GetWindowThreadProcessId(hwnd, out owner);
+            try
+            {
+                using (var process = Process.GetProcessById((int)owner))
+                {
+                    if (!string.Equals(process.ProcessName, processName, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (!string.IsNullOrEmpty(pathPrefix) && !process.MainModule.FileName.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            catch (Exception) { return true; }
+            found.Add(hwnd);
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    /// <summary>
+    /// ウィンドウの中身を PrintWindow（PW_RENDERFULLCONTENT）で描かせ、中央の画素が目印の色かを調べます。
+    /// ほかのウィンドウに隠れていても、前面に出ていなくても調べられます。
+    /// </summary>
+    static bool CenterMatches(IntPtr hwnd, int r, int g, int b)
+    {
+        RECT rect;
+        if (!GetWindowRect(hwnd, out rect)) return false;
+        int width = rect.Right - rect.Left, height = rect.Bottom - rect.Top;
+        if (width < 50 || height < 50) return false;
+        using (var bitmap = new System.Drawing.Bitmap(width, height))
+        {
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+            {
+                IntPtr dc = graphics.GetHdc();
+                bool ok = PrintWindow(hwnd, dc, 2);
+                graphics.ReleaseHdc(dc);
+                if (!ok) return false;
+            }
+            var c = bitmap.GetPixel(width / 2, height / 2);
+            return Math.Abs(c.R - r) < 40 && Math.Abs(c.G - g) < 40 && Math.Abs(c.B - b) < 40;
         }
     }
 }
@@ -142,7 +179,7 @@ $results = for ($i = 1; $i -le $Runs; $i++) {
         Start-Sleep -Seconds $PauseSeconds
     }
     $idle = Get-AppMemory
-    $ms = [OpenTimer]::Measure($Aumid, ('ms-photos:viewer?fileName=' + $imagePath), $imagePath, $ProcessName, 230, 0, 200, $TimeoutSeconds * 1000)
+    $ms = [OpenTimer]::Measure($Aumid, ('ms-photos:viewer?fileName=' + $imagePath), $imagePath, $ProcessName, $ProcessPathPrefix, 230, 0, 200, $TimeoutSeconds * 1000)
     Start-Sleep -Seconds 2
     $shown = Get-AppMemory
     if ([OpenTimer]::LastWindow -ne [IntPtr]::Zero) { [OpenTimer]::PostMessage([OpenTimer]::LastWindow, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }

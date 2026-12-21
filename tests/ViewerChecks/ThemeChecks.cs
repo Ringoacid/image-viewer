@@ -190,7 +190,7 @@ internal static class ThemeChecks
             && BrushColor(ThemeRadio(settings, preference).Foreground) == primary,
             "settings text and styled radio foregrounds update immediately");
         var version = (TextBlock)settings.FindName("AppVersionText");
-        Check(version.Text == $"バージョン {typeof(ViewerSettingsWindow).Assembly.GetName().Version}"
+        Check(version.Text == $"{ImageViewer.AppInfo.DisplayName}  バージョン {typeof(ViewerSettingsWindow).Assembly.GetName().Version}"
             && BrushColor(version.Foreground) == ResourceColor(settings, "SecondaryText")
             && version.IsVisible && version.ActualWidth >= version.DesiredSize.Width,
             "the settings footer shows the running app version in the active theme without clipping");
