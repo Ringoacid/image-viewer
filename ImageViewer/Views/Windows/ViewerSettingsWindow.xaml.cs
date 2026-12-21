@@ -16,7 +16,16 @@ public partial class ViewerSettingsWindow : Window
         DataContext = viewModel;
         InitializeComponent();
         AppVersionText.Text = $"バージョン {typeof(ViewerSettingsWindow).Assembly.GetName().Version}";
+        if (AppEdition.IsStore) ApplyStoreEdition();
         _ = new ViewerThemeController(this, viewModel);
+    }
+
+    /// <summary>Store 版では、自前の更新確認を隠し、自動起動と関連付けの説明を Store 版に合わせます。</summary>
+    private void ApplyStoreEdition()
+    {
+        UpdateSettingsCard.Visibility = Visibility.Collapsed;
+        ResidentHelpBadge.ToolTip = "オンにすると、ウィンドウを閉じてもアプリを通知領域に残し、次に画像を開くときは常駐しているアプリがすぐ表示します。常駐中は、画像やデコーダーなどを解放して、メモリと CPU の使用量をできるだけ抑えます。Store 版は、Windows へのサインイン時には自動で起動しません。通知領域のアイコンの右クリックから終了できます。初期設定はオフです。";
+        AssociationHelpBadge.ToolTip = "対応する画像形式で Image Viewer を選べます。既定のアプリにするには、Windows の設定で、使いたい形式を選んでください。";
     }
 
     private void HelpBadge_Loaded(object sender, RoutedEventArgs e)

@@ -83,3 +83,7 @@ PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppの
 「プログラムから開く」の候補登録と、既定のアプリの変更は別の処理です。新しい関連付け保護が有効なWindowsでは、UserChoiceのハッシュ登録だけでは変更できず、Windows設定画面の自動操作を使います。
 
 既定のアプリを変更するのは、インストーラーで明示的に選択した形式だけです。サイレントインストールでは変更しません。`CheckAssociations.ps1`は静的検証なので、実際のWindowsで既定のアプリが変わることまでは確認しません。
+
+## Microsoft Store 版（MSIX）
+
+`-p:Distribution=Store`でビルドすると`STORE_BUILD`が定義され、`AppEdition.IsStore`が真になります。`Helpers/Associations/`はソースごと外し、GitHub Releasesの更新確認とHKCUのRunへの自動起動の登録は`AppEdition`で止めます。常駐の通信の名前も`ImageViewer.Store.*`に変えます。MSIXは`packaging/msix/build-msix.ps1`で作ります（`dist/msix/`）。ViewerChecksは通常の構成だけで実行します。違いと手順は`docs/DISTRIBUTION.md`にまとめています。

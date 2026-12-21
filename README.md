@@ -1,6 +1,37 @@
 # Image Viewer
 
-Windows用の画像ビューアです。
+[English](README.en.md)
+
+Windows用の画像ビューアです。フォルダーの画像を、エクスプローラーと同じ順にすばやく切り替えて見られます。画像の中の文字を、この PC の中だけで読み取り、画像の上で選んでコピーできます。アニメーション GIF / WebP は1コマずつ送って確かめられます。
+
+![文字認識のパネルを開いた画面](docs/store/screenshots/02-ocr.png)
+
+## できること
+
+- JPEG、PNG、GIF、WebP、TIFF、BMP など22形式の表示。EXIF の向きに合わせて回転
+- エクスプローラーの並び順での前後の切り替え、フルスクリーン、拡大・縮小
+- 文字認識（OCR）: 日本語を含む多言語。画像の上で文字を選んでコピー。GPU（DirectML / Vulkan）があれば使い、なければ CPU で実行
+- アニメーション GIF / WebP の再生、一時停止、コマ送り・コマ戻し
+- 回転・反転の保存（JPEG は再圧縮せず EXIF の向きだけ書き換え）、ごみ箱への移動
+- ライト / ダークのテーマ、常駐して2回目以降の起動を速くする設定
+
+## 入れ方
+
+| 配り方 | 内容 |
+| --- | --- |
+| インストーラー（GitHub Releases） | `ImageViewerSetup_<版>.exe` を実行します。インストール時に、既定のアプリにする形式を選べます |
+| ポータブル版（GitHub Releases） | `ImageViewer-win-x64.zip` を展開し、`ImageViewer.exe` を起動します |
+| Microsoft Store | 準備中です。Store 版は、既定のアプリの自動変更とアプリ内の更新確認を持たず、更新は Store が届けます |
+
+どれも.NETランタイムを同梱しており、Windows 10/11（x64）で動きます。現在の GitHub 版の実行ファイルにはコード署名がないため、ダウンロードして起動すると Windows SmartScreen の確認が出ることがあります。
+
+## 文字認識のモデル
+
+文字認識のモデルはアプリに含めていません。文字認識のパネルか設定で「ダウンロード」を押したときだけ、NuGet.org・ModelScope・Hugging Face・GitHub から取得し、SHA-256 で照合してから `%LOCALAPPDATA%\ImageViewer\ocr` に保存します。PP-OCRv6 small（約47 MB）が初期設定です。詳しくは[文字認識（OCR）](#文字認識ocr)を参照してください。
+
+## プライバシー
+
+画像や読み取った文字を外部へ送りません。インターネットにつなぐのは、モデルのダウンロードと、GitHub 版の更新確認だけです。詳しくは[プライバシーポリシー](docs/PRIVACY.md)を参照してください。
 
 ## 起動
 
@@ -231,9 +262,15 @@ dotnet run --project tests/ViewerChecks/ViewerChecks.csproj -c Release
 ./release.ps1 -BuildInstaller
 ```
 
+Microsoft Store版（MSIX）は、Windows SDKを用意して次のコマンドで生成します。手順と、GitHub版との違いは[配り方のメモ](docs/DISTRIBUTION.md)を参照してください。
+
+```powershell
+./packaging/msix/build-msix.ps1 -SignWithTestCertificate
+```
+
 ## ライセンス
 
-MIT Licenseで提供しています。著作権表示は[LICENSE](LICENSE)に記載しています。使用ライブラリーの通知は[ImageViewer/ThirdPartyNotices.md](ImageViewer/ThirdPartyNotices.md)を参照してください。
+MIT Licenseで提供しています。著作権表示は[LICENSE](LICENSE)に記載しています。使用ライブラリーの通知は[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)と[ImageViewer/ThirdPartyNotices.md](ImageViewer/ThirdPartyNotices.md)を参照してください。既定のアプリの変更に使う`UserChoiceHash.cs`だけは、Mozillaのコードを移植したもので、Mozilla Public License 2.0です。
 
 ## 元のアプリ
 

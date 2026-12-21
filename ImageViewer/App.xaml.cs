@@ -2,7 +2,9 @@ using System.IO;
 using System.Windows;
 
 using ImageViewer.Helpers;
+#if !STORE_BUILD
 using ImageViewer.Helpers.Associations;
+#endif
 using ImageViewer.Helpers.Resident;
 using ImageViewer.Models;
 
@@ -16,11 +18,14 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+#if !STORE_BUILD
+        // 既定のアプリの変更は GitHub 版だけの機能です。Store 版では MSIX のマニフェストで形式を登録します。
         if (AssociationCommandLine.TryRun(e.Args, out int exitCode))
         {
             Shutdown(exitCode);
             return;
         }
+#endif
         bool residentLaunch = e.Args.Length == 1 && e.Args[0].Equals(ResidentProtocol.ResidentSwitch, StringComparison.OrdinalIgnoreCase);
         var store = new ViewerSettingsStore();
         ViewerSettings settings;

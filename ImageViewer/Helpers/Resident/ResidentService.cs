@@ -179,6 +179,8 @@ public static class ResidentService
     /// <summary>サインイン時に、ウィンドウを開かず常駐だけで起動するよう登録します。</summary>
     internal static void SetAutostart(bool enable)
     {
+        // Store 版（MSIX）では HKCU への書き込みが仮想化され、Run に登録しても効きません。
+        if (!AppEdition.CanRegisterAutostart) return;
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(AutostartKeyPath);

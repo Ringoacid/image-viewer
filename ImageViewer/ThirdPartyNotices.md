@@ -6,7 +6,7 @@ Image Viewerは、以下のコンポーネントとNuGetパッケージを使用
 
 `Helpers/Associations/UserChoiceHash.cs`は、Mozillaの`WindowsUserChoice.cpp`をC#へ移植したものです。Mozilla Public License 2.0で提供されています。
 
-配布物には、ソースを`ThirdPartySources/UserChoiceHash.cs`、ライセンス全文を`ThirdPartyLicenses/MPL-2.0.txt`として同梱しています。
+配布物には、ソースを`ThirdPartySources/UserChoiceHash.cs`、ライセンス全文を`ThirdPartyLicenses/MPL-2.0.txt`として同梱しています。Microsoft Store版には、このコードを含めていません。
 
 元のソースは[WindowsUserChoice.cpp](https://github.com/mozilla/gecko-dev/blob/master/browser/components/shell/WindowsUserChoice.cpp)を参照してください。
 
@@ -27,6 +27,14 @@ Windows用のネイティブライブラリーに含まれるSkia本体は、BSD
 - [SkiaSharp 3.119.4](https://www.nuget.org/packages/SkiaSharp/3.119.4)
 - [SkiaSharp.NativeAssets.Win32 3.119.4](https://www.nuget.org/packages/SkiaSharp.NativeAssets.Win32/3.119.4)
 - [SkiaSharpのMITライセンス原文](https://github.com/mono/SkiaSharp/blob/v3.119.4/LICENSE.md)
+
+## OpenCV（OpenCvSharpExtern.dll に含まれるもの）
+
+`OpenCvSharp4.runtime.win`の`OpenCvSharpExtern.dll`には、OpenCV 4.13（Apache License 2.0）が含まれています。OpenCVは、画像の読み書きにlibjpeg-turbo、libpng、libtiff、libwebp、OpenJPEG、zlibなどを、それぞれの許容的なライセンスで組み込んでいます。各ライブラリーのライセンスは[OpenCVの3rdparty](https://github.com/opencv/opencv/tree/4.x/3rdparty)を参照してください。
+
+## .NET ランタイム / WPF
+
+配布物は.NETのランタイムを同梱しています（self-contained）。.NETとWPFはMIT Licenseで提供されています。第三者の通知は[dotnet/runtime](https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT)と[dotnet/wpf](https://github.com/dotnet/wpf/blob/main/THIRD-PARTY-NOTICES.TXT)を参照してください。
 
 ## ONNX Runtime（マネージド）/ System.Numerics.Tensors
 

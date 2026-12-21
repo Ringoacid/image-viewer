@@ -19,6 +19,18 @@
     <FileVersion>1.8.0.0</FileVersion>
   </PropertyGroup>
 
+  <!--
+    Microsoft Store 版（MSIX）は -p:Distribution=Store でビルドします（packaging\msix\build-msix.ps1）。
+    既定のアプリの変更（UserChoice のハッシュと設定画面の自動操作）はソースごと外し、
+    GitHub Releases を見る更新確認と、HKCU の Run への自動起動の登録は AppEdition で止めます。
+  -->
+  <PropertyGroup Condition="'$(Distribution)' == 'Store'">
+    <DefineConstants>$(DefineConstants);STORE_BUILD</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Distribution)' == 'Store'">
+    <Compile Remove="Helpers\Associations\**\*.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <!--
@@ -47,7 +59,7 @@
 	  <None Update="ThirdPartyNotices.md">
 	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
 	  </None>
-	  <None Include="Helpers\Associations\UserChoiceHash.cs" Link="ThirdPartySources\UserChoiceHash.cs">
+	  <None Include="Helpers\Associations\UserChoiceHash.cs" Link="ThirdPartySources\UserChoiceHash.cs" Condition="'$(Distribution)' != 'Store'">
 	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 	    <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
 	  </None>

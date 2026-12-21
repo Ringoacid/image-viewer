@@ -128,7 +128,8 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
 
     private async Task CheckInternalAsync(bool silentOnFailure)
     {
-        if (IsBusy || isDisposed) return;
+        // Store 版の更新は Store が届けるため、GitHub Releases には問い合わせません。
+        if (!AppEdition.SelfUpdateEnabled || IsBusy || isDisposed) return;
         activeCancellation = new CancellationTokenSource();
         IsChecking = true;
         if (!silentOnFailure) StatusMessage = "";
