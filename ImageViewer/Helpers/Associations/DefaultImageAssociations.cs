@@ -71,18 +71,28 @@ public static class DefaultImageAssociations
             || !string.Equals(command.GetValue(string.Empty, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
                 expectedCommand, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("このインストール先の Image Viewer が登録されていません。インストーラーを再実行してください。");
+            throw new InvalidOperationException($"このインストール先の{AppInfo.DisplayName}が登録されていません。インストーラーを再実行してください。");
         }
 
         using var registered = Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications");
-        if (registered?.GetValue("Image Viewer") as string != @"Software\ImageViewer\Capabilities")
-            throw new InvalidOperationException("Image Viewer の既定のアプリ登録を確認できませんでした。");
+        if (registered?.GetValue(AppInfo.RegisteredName) as string != @"Software\ImageViewer\Capabilities")
+            throw new InvalidOperationException($"{AppInfo.DisplayName}の既定のアプリ登録を確認できませんでした。");
         using var capabilities = Registry.CurrentUser.OpenSubKey(@"Software\ImageViewer\Capabilities\FileAssociations");
         foreach (string extension in extensions)
         {
             if (!string.Equals(capabilities?.GetValue(extension) as string, ProgId, StringComparison.Ordinal))
                 throw new InvalidOperationException($"{extension} の対応形式登録を確認できませんでした。");
         }
+    }
+
+    /// <summary>
+    /// インストーラーが Capabilities に登録した表示名を返します。Windows の既定のアプリの画面には、この名前が出ます。
+    /// インストール時の言語によって日本語か英語になるため、登録を読み、読めないときは日本語の名前を使います。
+    /// </summary>
+    internal static string RegisteredDisplayName()
+    {
+        using var capabilities = Registry.CurrentUser.OpenSubKey(@"Software\ImageViewer\Capabilities");
+        return capabilities?.GetValue("ApplicationName") is string { Length: > 0 } name ? name : AppInfo.DisplayName;
     }
 
     private static AssociationResult SetDefault(string extension, string sid)
@@ -92,7 +102,7 @@ public static class DefaultImageAssociations
         {
             change.PreviousEffectiveProgId = QueryEffectiveDefault(extension);
             if (string.Equals(change.PreviousEffectiveProgId, ProgId, StringComparison.OrdinalIgnoreCase))
-                return new AssociationResult(extension, true, "既に Image Viewer が既定のアプリです。");
+                return new AssociationResult(extension, true, $"既に{AppInfo.DisplayName}が既定のアプリです。");
 
             EnsureLegacyChoiceFormat(extension, sid);
             change.Previous = ReadChoice(extension);
@@ -107,8 +117,8 @@ public static class DefaultImageAssociations
             WriteChoiceWithCurrentHash(change, sid, ProgId);
             NotifyShell();
             if (!VerifyEffectiveDefault(extension, ProgId))
-                throw new InvalidOperationException("Windows が Image Viewer を既定のアプリとして受け付けませんでした。");
-            return new AssociationResult(extension, true, "Image Viewer に変更しました。");
+                throw new InvalidOperationException($"Windows が{AppInfo.DisplayName}を既定のアプリとして受け付けませんでした。");
+            return new AssociationResult(extension, true, $"{AppInfo.DisplayName}に変更しました。");
         }
         catch (Exception exception)
         {

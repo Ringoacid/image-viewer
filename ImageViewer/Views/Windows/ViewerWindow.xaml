@@ -347,7 +347,7 @@
                             </Canvas>
                         </Canvas>
                     </Viewbox>
-                    <TextBlock Text="Image Viewer" FontSize="26" FontWeight="SemiBold" Margin="0,20,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource PrimaryText}" />
+                    <TextBlock Text="アニメーション画像ビューアー" FontSize="26" FontWeight="SemiBold" Margin="0,20,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource PrimaryText}" />
                     <TextBlock Text="画像を、気軽に。" FontSize="15" Margin="0,6,0,24" HorizontalAlignment="Center" Foreground="{DynamicResource SecondaryText}" />
                     <WrapPanel HorizontalAlignment="Center">
                         <Button Style="{StaticResource AccentButton}" Command="{Binding OpenImageCommand}" Margin="4" AutomationProperties.Name="画像を開く">

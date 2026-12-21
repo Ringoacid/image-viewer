@@ -51,7 +51,7 @@ public partial class ViewerWindow : Window
         ViewModel = viewModel;
         // 確認、ごみ箱、「プログラムから開く」のダイアログを、このウィンドウの前面に表示します。
         ViewModel.GetOwnerHandle = () => new WindowInteropHelper(this).Handle;
-        ViewModel.ConfirmDeletion = name => MessageBox.Show(this, ViewerViewModel.DeletionQuestion(name), "Image Viewer",
+        ViewModel.ConfirmDeletion = name => MessageBox.Show(this, ViewerViewModel.DeletionQuestion(name), AppInfo.DisplayName,
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes;
         ViewModel.Update.RequestShutdown = ShutdownForUpdate;
         DataContext = ViewModel;

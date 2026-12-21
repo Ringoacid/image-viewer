@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Microsoft Store 版（MSIX）のマニフェストのひな形です。build-msix.ps1 が {{...}} を置き換えて使います。
+  Store に出すときの Identity の Name と Publisher、PublisherDisplayName は、Partner Center でアプリ名を予約した後に
+  「製品 ID」の画面に出る値を使います。手元の確認では、仮の値と仮の証明書で署名します。
+  表示名と説明は Strings/<言語>/Resources.resw にあり、Windows の表示言語に合わせて
+  「アニメーション画像ビューアー」か「Animated Image Viewer」になります。
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 rescap">
+
+  <Identity Name="{{IdentityName}}" Publisher="{{Publisher}}" Version="{{Version}}" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>{{DisplayName}}</DisplayName>
+    <PublisherDisplayName>{{PublisherDisplayName}}</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="ja-JP" />
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="ImageViewer" Executable="ImageViewer.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="{{DisplayName}}"
+        Description="{{Description}}"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!--
+          「プログラムから開く」と、Windows の設定の「既定のアプリ」に候補として載せます。
+          既定のアプリを変えるのは利用者で、アプリからは変更しません（GitHub 版の自動変更は Store 版から外しています）。
+        -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="images">
+            <uap:DisplayName>{{DisplayName}}</uap:DisplayName>
+            <uap:SupportedFileTypes>
+{{FileTypes}}
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <!--
+          サインイン時の常駐です。最初は無効で、設定の「常駐する」をオンにしたときに、アプリが StartupTask.RequestEnableAsync で有効にします。
+          起動されたアプリは、起動の種類（StartupTask）を見て、ウィンドウを開かずに常駐します（Program.cs）。
+          TaskId は AppEdition.StartupTaskId と合わせます。
+        -->
+        <uap5:Extension Category="windows.startupTask">
+          <uap5:StartupTask TaskId="ResidentAtSignIn" Enabled="false" DisplayName="{{StartupTaskDisplayName}}" />
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

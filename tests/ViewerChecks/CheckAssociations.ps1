@@ -11,7 +11,8 @@ $installerPath = Join-Path $repositoryPath 'installer\ImageViewerSetup.iss'
 $catalogPath = Join-Path $repositoryPath 'ImageViewer\Helpers\DirectoryImageCatalog.cs'
 $installer = Get-Content -LiteralPath $installerPath -Raw -Encoding UTF8
 $catalog = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8
-$applicationName = [regex]::Match($installer, '#define\s+MyAppName\s+"([^"]+)"').Groups[1].Value
+# RegisteredApplications の値の名前（画面に出ない識別子）。表示名はインストール時の言語の {cm:AppDisplayName} です。
+$applicationName = [regex]::Match($installer, '#define\s+RegisteredName\s+"([^"]+)"').Groups[1].Value
 $extensions = @([regex]::Matches($catalog, '"(\.[a-z0-9]+)"') | ForEach-Object { $_.Groups[1].Value })
 $script:checks = 0
 
@@ -33,7 +34,7 @@ function ConvertFrom-InnoEntry([string]$Line) {
         $value = if ($match.Groups['quoted'].Success) {
             $match.Groups['quoted'].Value.Replace('""', '"')
         } else { $match.Groups['bare'].Value.Trim() }
-        $entry[$match.Groups['name'].Value] = $value.Replace('{#MyAppName}', $applicationName)
+        $entry[$match.Groups['name'].Value] = $value.Replace('{#RegisteredName}', $applicationName)
     }
     return $entry
 }
@@ -114,7 +115,10 @@ foreach ($entry in $icons) {
     Assert-True ($entry['ValueData'] -ceq '"{app}\ImageViewer.exe",0') 'The default icon must reference the installed executable.'
 }
 $capabilityName = @($registry | Where-Object { $_['Subkey'] -eq 'Software\ImageViewer\Capabilities' -and $_['ValueName'] -eq 'ApplicationName' })
-Assert-True ($capabilityName.Count -eq 1 -and $capabilityName[0]['ValueData'] -eq $applicationName) 'Capabilities application name must match RegisteredApplications.'
+Assert-True ($capabilityName.Count -eq 1 -and $capabilityName[0]['ValueData'] -eq '{cm:AppDisplayName}') 'Capabilities application name must be the localized display name.'
+Assert-True ($installer -match '(?m)^japanese\.AppDisplayName=アニメーション画像ビューアー\s*$') 'Japanese display name must be set.'
+Assert-True ($installer -match '(?m)^english\.AppDisplayName=Animated Image Viewer\s*$') 'English display name must be set.'
+Assert-True ($installer -match '(?m)^Type: files; Name: "\{userprograms\}\\Image Viewer\\Image Viewer\.lnk"') 'The old Start menu shortcut must be removed on upgrade.'
 
 $defaultAppsRun = @(Get-InnoSection 'Run' | ForEach-Object { ConvertFrom-InnoEntry $_ } | Where-Object { $_['Filename'] -eq '{code:GetDefaultAppsUri}' })
 Assert-True ($defaultAppsRun.Count -eq 1) 'The installer must provide a default-apps settings link.'

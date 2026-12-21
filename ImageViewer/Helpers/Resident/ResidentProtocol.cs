@@ -31,8 +31,8 @@ internal static class ResidentProtocol
 
     // サインインしているユーザーとセッションごとに分けます。
     private static string Suffix => NameSuffixOverride ?? $"{Environment.UserName}.{GetSessionId()}";
-    public static string MutexName => $@"Local\ImageViewer.Resident.{Suffix}";
-    public static string PipeName => $"ImageViewer.Resident.{Suffix}";
+    public static string MutexName => $@"Local\{AppEdition.ResidentNamePrefix}.Resident.{Suffix}";
+    public static string PipeName => $"{AppEdition.ResidentNamePrefix}.Resident.{Suffix}";
 
     /// <summary>
     /// 常駐しているプロセスがあれば、画像のパスを渡して true を返します。

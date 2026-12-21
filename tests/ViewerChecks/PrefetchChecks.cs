@@ -1,4 +1,4 @@
-using ImageViewer.Helpers;
+﻿using ImageViewer.Helpers;
 using ImageViewer.Models;
 using ImageViewer.ViewModels.Windows;
 using System.Collections;
@@ -24,6 +24,7 @@ internal static class PrefetchChecks
         yield return Case("GIF and WebP cannot enter the static cache even under another extension", AnimationExclusionAsync);
         yield return Case("view-model navigation wraps and skips a deleted prefetched image", NavigationAsync);
         yield return Case("closing during a foreground read prevents a late image update", ForegroundCloseAsync);
+        yield return Case("the startup decode serves only the first open of the same unchanged file", StartupDecodeAsync);
     }
 
     private static (string Name, Func<Task> Run) Case(string name, Func<Fixture, Task> test) => (name, async () =>
@@ -94,6 +95,46 @@ internal static class PrefetchChecks
         var pixels = new FormatConvertedBitmap(image.Frames[0], PixelFormats.Bgra32, null, 0);
         pixels.Freeze();
         Check(Color(pixels) == 44, "The actual decoder preserves source pixels through prefetch.");
+    }
+
+    private static async Task StartupDecodeAsync(Fixture fixture)
+    {
+        WritePng(fixture.A, 44, 23, 17);
+        WritePng(fixture.B, 55, 5, 3);
+        bool animation = new ViewerSettings().PlayAnimations;
+
+        StartupImageDecode.Start([fixture.A], fixture.Store);
+        using (var image = await StartupImageDecode.TakeAsync(fixture.A, animation).WaitAsync(TimeSpan.FromSeconds(5)))
+            Check(image is not null && image.Frames[0].PixelWidth == 23 && image.Frames[0].IsFrozen,
+                "The image passed at startup is decoded in the background and handed to the first open.");
+        Check(await StartupImageDecode.TakeAsync(fixture.A, animation) is null, "The startup result is handed over only once.");
+
+        StartupImageDecode.Start([fixture.A], fixture.Store);
+        Check(await StartupImageDecode.TakeAsync(fixture.B, animation) is null, "A different first image does not use the startup result.");
+        Check(await StartupImageDecode.TakeAsync(fixture.A, animation) is null, "The unused startup result is released after the first open.");
+
+        StartupImageDecode.Start([fixture.A], fixture.Store);
+        await Task.Delay(500);
+        WritePng(fixture.A, 66, 7, 7);
+        File.SetLastWriteTimeUtc(fixture.A, DateTime.UtcNow.AddSeconds(2));
+        Check(await StartupImageDecode.TakeAsync(fixture.A, animation) is null, "A file changed after the startup decode is read again.");
+
+        StartupImageDecode.Start([fixture.B], fixture.Store);
+        StartupImageDecode.Start([fixture.A], fixture.Store);
+        using (var image = await StartupImageDecode.TakeAsync(fixture.A, animation).WaitAsync(TimeSpan.FromSeconds(5)))
+            Check(image is not null && image.Frames[0].PixelWidth == 7, "A later request replaces the pending decode of another image.");
+
+        StartupImageDecode.Start(["--resident"], fixture.Store);
+        StartupImageDecode.Start([], fixture.Store);
+        Check(await StartupImageDecode.TakeAsync(fixture.A, animation) is null, "Switches and empty arguments do not start a decode.");
+    }
+
+    private static void WritePng(string path, byte color, int width, int height)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(ImageFrame(color, width, height)));
+        using var stream = File.Create(path);
+        encoder.Save(stream);
     }
 
     private static async Task ChangedAndDeletedAsync(Fixture fixture)

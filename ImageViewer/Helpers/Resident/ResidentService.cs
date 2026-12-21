@@ -82,9 +82,14 @@ public static class ResidentService
             }
             ownerMutex = mutex;
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            server = new ResidentProtocol.Server(request => app.Dispatcher.BeginInvoke(() => HandleRequest(request)));
+            server = new ResidentProtocol.Server(request =>
+            {
+                // 画像のデコードは、UI スレッドでウィンドウを作るのと並行して始めます。
+                if (request.OpenWindow && !string.IsNullOrEmpty(request.Path)) StartupImageDecode.Start([request.Path]);
+                app.Dispatcher.BeginInvoke(() => HandleRequest(request));
+            });
             server.Start();
-            tray = new TrayIcon("Image Viewer（常駐中）");
+            tray = new TrayIcon($"{AppInfo.DisplayName}（常駐中）");
             tray.OpenRequested += () => OpenViewer(null);
             tray.ExitRequested += () => app.Shutdown();
             ScheduleTrim();
@@ -179,6 +184,11 @@ public static class ResidentService
     /// <summary>サインイン時に、ウィンドウを開かず常駐だけで起動するよう登録します。</summary>
     internal static void SetAutostart(bool enable)
     {
+#if STORE_BUILD
+        // Store 版（MSIX）では HKCU への書き込みが仮想化され、Run に登録しても効かないため、スタートアップ タスクを使います。
+        _ = SetStoreStartupTaskAsync(enable);
+        return;
+#else
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(AutostartKeyPath);
@@ -198,7 +208,36 @@ public static class ResidentService
         {
             // 自動起動を登録できなくても、常駐そのものは使えます。
         }
+#endif
     }
+
+#if STORE_BUILD
+    /// <summary>
+    /// スタートアップ タスクを切り替えます。利用者が Windows の設定で無効にしていて、アプリから有効にできないときは、
+    /// Windows の設定の「スタートアップ」を開くかどうかを尋ねます。
+    /// </summary>
+    private static async Task SetStoreStartupTaskAsync(bool enable)
+    {
+        Windows.ApplicationModel.StartupTaskState state;
+        try { state = await StoreStartupTask.SetEnabledAsync(enable); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            // 自動起動を有効にできなくても、常駐そのものは使えます。
+            return;
+        }
+        if (!enable || state is Windows.ApplicationModel.StartupTaskState.Enabled or Windows.ApplicationModel.StartupTaskState.EnabledByPolicy) return;
+
+        string message = state == Windows.ApplicationModel.StartupTaskState.DisabledByPolicy
+            ? "サインイン時の起動は、組織のポリシーで止められています。常駐は、アプリを起動したときから使えます。"
+            : "サインイン時に常駐させるには、Windows の設定の「スタートアップ」で、" + AppInfo.DisplayName + "をオンにしてください。\n\n今、Windows の設定を開きますか？";
+        var buttons = state == Windows.ApplicationModel.StartupTaskState.DisabledByPolicy ? MessageBoxButton.OK : MessageBoxButton.YesNo;
+        if (MessageBox.Show(message, AppInfo.DisplayName, buttons, MessageBoxImage.Information) == MessageBoxResult.Yes)
+        {
+            try { Process.Start(new ProcessStartInfo("ms-settings:startupapps") { UseShellExecute = true }); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+        }
+    }
+#endif
 
     /// <summary>自動起動が登録されているかどうか。</summary>
     internal static bool IsAutostartRegistered()

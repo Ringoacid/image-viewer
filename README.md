@@ -1,6 +1,40 @@
-# Image Viewer
+# アニメーション画像ビューアー
 
-Windows用の画像ビューアです。
+英語名: Animated Image Viewer
+
+[English](README.en.md)
+
+アニメーション GIF / WebP をシークバーで好きな位置へ動かし、一時停止して1コマずつ進めたり戻したりできる、Windows用の画像ビューアです。いま何コマ目か、何秒目かも表示するので、気になる場面で止めてじっくり確かめられます。軽くて速く、エクスプローラーでダブルクリックした画像をすぐに表示します。
+
+![アニメーション GIF を一時停止して、コマ送りしている画面](docs/store/screenshots/03-animation.png)
+
+## できること
+
+- **アニメーション GIF / WebP**: 再生・一時停止、シークバーで好きな位置へ移動、コマ送り・コマ戻し、フレーム番号と時刻の表示
+- **軽くて速い**: 常駐をオンにすると、初めて開く 8000×6000 の JPEG を約0.5秒で表示します（Windows のフォトは約0.9秒）。常駐しなくても、初めて開く 8000×6000 の PNG（約100 MB）を約0.85秒で表示します（フォトは約1.3秒）。待機中に RAM に置くのは数 MB です。高画質の大きな画像も元の解像度のまま開きます。測り方と結果は[ベンチマーク](docs/performance/README.md)を参照してください
+- 文字の読み取り（OCR）: 画像の中の文字を、この PC の中で読み取り、画像の上で選んでコピー（日本語を含む多言語）
+- JPEG、PNG、GIF、WebP、TIFF、BMP など22形式の表示。EXIF の向きに合わせて回転
+- エクスプローラーの並び順での前後の切り替え、フルスクリーン、拡大・縮小
+- 回転・反転の保存（JPEG は再圧縮せず EXIF の向きだけ書き換え）、ごみ箱への移動
+- ライト / ダークのテーマ
+
+## 入れ方
+
+| 配り方 | 内容 |
+| --- | --- |
+| インストーラー（GitHub Releases） | `ImageViewerSetup_<版>.exe` を実行します。インストール時に、既定のアプリにする形式を選べます |
+| ポータブル版（GitHub Releases） | `ImageViewer-win-x64.zip` を展開し、`ImageViewer.exe` を起動します |
+| Microsoft Store | 準備中です。Store 版は、既定のアプリの自動変更とアプリ内の更新確認を持たず、更新は Store が届けます |
+
+どれも.NETランタイムを同梱しており、Windows 10/11（x64）で動きます。現在の GitHub 版の実行ファイルにはコード署名がないため、ダウンロードして起動すると Windows SmartScreen の確認が出ることがあります。
+
+## 文字認識のモデル
+
+文字認識のモデルはアプリに含めていません。文字認識のパネルか設定で「ダウンロード」を押したときだけ、NuGet.org・ModelScope・Hugging Face・GitHub から取得し、SHA-256 で照合してから `%LOCALAPPDATA%\ImageViewer\ocr` に保存します。PP-OCRv6 small（約47 MB）が初期設定です。詳しくは[文字認識（OCR）](#文字認識ocr)を参照してください。
+
+## プライバシー
+
+画像や読み取った文字を外部へ送りません。インターネットにつなぐのは、モデルのダウンロードと、GitHub 版の更新確認だけです。詳しくは[プライバシーポリシー](docs/PRIVACY.md)を参照してください。
 
 ## 起動
 
@@ -18,7 +52,7 @@ Windows用の画像ビューアです。
 
 ## 画像形式の関連付け
 
-インストーラーの「画像の関連付け」で、Image Viewerを既定のアプリにしたい拡張子にチェックを付けてください。22形式を個別に選べるほか、「すべて選択」「すべて解除」も使えます。初期状態は、すべて未選択です。
+インストーラーの「画像の関連付け」で、アニメーション画像ビューアーを既定のアプリにしたい拡張子にチェックを付けてください。22形式を個別に選べるほか、「すべて選択」「すべて解除」も使えます。初期状態は、すべて未選択です。
 
 インストール後は、選択した形式だけ既定のアプリを変更し、Windowsでの反映結果を確認します。従来の関連付け方式が使える環境では、UserChoiceのハッシュを生成して登録します。新しい保護が有効な環境では、Windowsの設定画面を開き、選択と確定を自動で行います。処理中は設定画面を操作せずにお待ちください。
 
@@ -231,9 +265,15 @@ dotnet run --project tests/ViewerChecks/ViewerChecks.csproj -c Release
 ./release.ps1 -BuildInstaller
 ```
 
+Microsoft Store版（MSIX）は、Windows SDKを用意して次のコマンドで生成します。手順と、GitHub版との違いは[配り方のメモ](docs/DISTRIBUTION.md)を参照してください。
+
+```powershell
+./packaging/msix/build-msix.ps1 -SignWithTestCertificate
+```
+
 ## ライセンス
 
-MIT Licenseで提供しています。著作権表示は[LICENSE](LICENSE)に記載しています。使用ライブラリーの通知は[ImageViewer/ThirdPartyNotices.md](ImageViewer/ThirdPartyNotices.md)を参照してください。
+MIT Licenseで提供しています。著作権表示は[LICENSE](LICENSE)に記載しています。使用ライブラリーの通知は[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)と[ImageViewer/ThirdPartyNotices.md](ImageViewer/ThirdPartyNotices.md)を参照してください。既定のアプリの変更に使う`UserChoiceHash.cs`だけは、Mozillaのコードを移植したもので、Mozilla Public License 2.0です。
 
 ## 元のアプリ
 

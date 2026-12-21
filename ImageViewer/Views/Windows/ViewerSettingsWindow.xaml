@@ -1,7 +1,7 @@
 <Window x:Class="ImageViewer.Views.Windows.ViewerSettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="設定 — Image Viewer" Width="520" Height="720" MaxHeight="{Binding Height, Source={x:Static SystemParameters.WorkArea}}" ResizeMode="NoResize"
+        Title="設定 — アニメーション画像ビューアー" Width="520" Height="720" MaxHeight="{Binding Height, Source={x:Static SystemParameters.WorkArea}}" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner" FontFamily="Yu Gothic UI, Segoe UI" FontSize="14" UseLayoutRounding="True"
         Background="{DynamicResource ChromeBrush}">
     <Window.Resources>
@@ -112,7 +112,7 @@
                     <TextBlock Text="常駐" Style="{StaticResource SectionHeader}" />
                     <StackPanel Orientation="Horizontal">
                         <CheckBox x:Name="ResidentModeCheckBox" Content="常駐して、画像を開く起動を速くする" IsChecked="{Binding ResidentMode}" MinHeight="36" VerticalContentAlignment="Center" />
-                        <ContentControl Style="{StaticResource HelpBadge}"
+                        <ContentControl x:Name="ResidentHelpBadge" Style="{StaticResource HelpBadge}"
                                         ToolTip="オンにすると、ウィンドウを閉じてもアプリを通知領域に残し、次に画像を開くときは常駐しているアプリがすぐ表示します。常駐中は、画像やデコーダーなどを解放して、メモリと CPU の使用量をできるだけ抑えます。Windows へのサインイン時にも、ウィンドウを開かずに自動で起動します。通知領域のアイコンの右クリックから終了できます。初期設定はオフです。" />
                     </StackPanel>
                     <StackPanel Margin="28,0,0,0" Orientation="Horizontal">
@@ -279,8 +279,8 @@
                 <StackPanel>
                     <StackPanel Style="{StaticResource SectionHeaderRow}">
                         <TextBlock Text="ファイルの関連付け" Style="{StaticResource SectionHeader}" Margin="0" />
-                        <ContentControl Style="{StaticResource HelpBadge}"
-                                        ToolTip="インストーラー版を導入すると、対応する画像形式で Image Viewer を選べます。Windows の設定で、使いたい形式を選んでください。" />
+                        <ContentControl x:Name="AssociationHelpBadge" Style="{StaticResource HelpBadge}"
+                                        ToolTip="インストーラー版を導入すると、対応する画像形式でアニメーション画像ビューアーを選べます。Windows の設定で、使いたい形式を選んでください。" />
                     </StackPanel>
                     <Button Style="{StaticResource SecondaryButton}" Click="DefaultApps_Click" HorizontalAlignment="Left">
                         <StackPanel Orientation="Horizontal">
