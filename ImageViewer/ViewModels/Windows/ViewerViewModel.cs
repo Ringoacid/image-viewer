@@ -131,6 +131,9 @@ public partial class ViewerViewModel : ObservableObject
     /// </summary>
     internal Func<string, string?, Task<ExplorerViewItems?>> ReadExplorerOrder { get; set; } = ExplorerViewOrder.ReadAsync;
 
+    /// <summary>文字列をクリップボードへ送る処理。README のデモ録画（tools/DemoRecorder）では差し替えて、利用者のクリップボードに触れません。</summary>
+    internal Action<string> SetClipboardTextAction { get; set; } = Clipboard.SetText;
+
     internal static string DeletionQuestion(string name) => $"「{name}」をごみ箱へ移動しますか？";
 
     public bool HasImage => CurrentImage is not null;
@@ -658,7 +661,7 @@ public partial class ViewerViewModel : ObservableObject
     {
         try
         {
-            Clipboard.SetText(text);
+            SetClipboardTextAction(text);
             StatusMessage = message;
         }
         catch (ExternalException ex)

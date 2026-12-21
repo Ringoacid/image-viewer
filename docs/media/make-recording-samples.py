@@ -3,10 +3,10 @@
 どの画像もこのスクリプトが図形と文字から描くもので、写真や他人の作品は使っていません。
 文字には Windows に入っている Noto Sans JP（SIL Open Font License）を使います。
 
-    python -I docs/media/make-recording-samples.py [出力先のフォルダー] [--skip-large]
+    python -I docs/media/make-recording-samples.py [出力先のフォルダー] [--skip-large | --jpg-only]
 
 出力先を省くと、リポジトリの外の C:\\Users\\<ユーザー名>\\Videos\\animated-image-viewer-readme\\samples に書きます。
-出力は次のとおりです（--skip-large を付けると、8000×6000 の画像を作りません）。
+出力は次のとおりです（--skip-large を付けると 8000×6000 の画像を作らず、--jpg-only を付けると JPEG だけを作ります）。
 
     animation.gif / animation.webp    動く図形と、コマ番号・時刻が大きく出る 96 コマ（9.6 秒）
     large/large-8000x6000.jpg|png     速さを見せる大きな静止画
@@ -30,13 +30,25 @@ ANIM_FRAMES = 96
 ANIM_FRAME_MS = 100
 
 
+# Noto Sans JP が入っていない Windows では、日本語版 Windows に入っている游ゴシックとメイリオを使います。
+FALLBACK_FONTS = {
+    "Regular": [r"C:\Windows\Fonts\YuGothR.ttc", r"C:\Windows\Fonts\meiryo.ttc"],
+    "Bold": [r"C:\Windows\Fonts\YuGothB.ttc", r"C:\Windows\Fonts\meiryob.ttc"],
+}
+
+
 def font(size: int, weight: str = "Regular") -> ImageFont.FreeTypeFont:
-    f = ImageFont.truetype(FONT, size)
-    try:
-        f.set_variation_by_name(weight)
-    except (OSError, ValueError):
-        pass
-    return f
+    if pathlib.Path(FONT).exists():
+        f = ImageFont.truetype(FONT, size)
+        try:
+            f.set_variation_by_name(weight)
+        except (OSError, ValueError):
+            pass
+        return f
+    for path in FALLBACK_FONTS["Regular" if weight == "Regular" else "Bold"]:
+        if pathlib.Path(path).exists():
+            return ImageFont.truetype(path, size)
+    raise FileNotFoundError("日本語のフォント（Noto Sans JP、游ゴシック、メイリオ）が見つかりません。")
 
 
 def hsv(h: float, s: float, v: float) -> tuple[int, int, int]:
@@ -100,7 +112,7 @@ def write_animation(out: pathlib.Path) -> None:
     )
 
 
-def write_large(out: pathlib.Path) -> None:
+def write_large(out: pathlib.Path, png: bool = True) -> None:
     """8000×6000 の絵です。細かいノイズと目盛りを入れ、拡大したときに細部が見えるようにします。"""
     w, h = 8000, 6000
     rng = np.random.default_rng(2026)
@@ -127,7 +139,8 @@ def write_large(out: pathlib.Path) -> None:
     centered(d, w / 2, h / 2 + 330, "拡大しても細部が残る、大きなサンプル画像", font(210, "Bold"), (255, 235, 150))
     (out / "large").mkdir(parents=True, exist_ok=True)
     img.save(out / "large" / "large-8000x6000.jpg", quality=92)
-    img.save(out / "large" / "large-8000x6000.png", compress_level=6)
+    if png:
+        img.save(out / "large" / "large-8000x6000.png", compress_level=6)
 
 
 def write_folder(out: pathlib.Path) -> None:
@@ -207,6 +220,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="README 用の録画に使うサンプル画像を作ります。")
     parser.add_argument("out", nargs="?", help="出力先のフォルダー")
     parser.add_argument("--skip-large", action="store_true", help="8000×6000 の画像を作りません")
+    parser.add_argument("--jpg-only", action="store_true", help="8000×6000 の画像は JPEG だけを作ります（PNG は約 100 MB で、作るのに時間がかかります）")
     args = parser.parse_args()
     if args.out:
         out = pathlib.Path(args.out)
@@ -217,7 +231,7 @@ def main() -> int:
     write_folder(out)
     write_ocr(out)
     if not args.skip_large:
-        write_large(out)
+        write_large(out, png=not args.jpg_only)
     for p in sorted(out.rglob("*")):
         if p.is_file():
             print(f"{p.relative_to(out)}: {p.stat().st_size / 1e6:.2f} MB")

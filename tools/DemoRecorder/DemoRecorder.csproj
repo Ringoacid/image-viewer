@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    README のアニメーション WebP を作る「デモ録画」の道具です。画面は録画しません。
+    アプリ本体のウィンドウ（ViewerWindow）を画面の外で動かし、その中身を RenderTargetBitmap で描き出してコマにします。
+    手順と使い方は docs/media/README.md にあります。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows7.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DemoRecorder</AssemblyName>
+    <RootNamespace>DemoRecorder</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../ImageViewer/ImageViewer.csproj" />
+  </ItemGroup>
+</Project>

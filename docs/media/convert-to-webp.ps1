@@ -24,7 +24,7 @@ param(
     # 変換する動画のファイルか、動画の入ったフォルダー
     [string]$InputPath = (Join-Path ([Environment]::GetFolderPath('MyVideos')) 'animated-image-viewer-readme\recordings'),
     # 出力先のフォルダー。既定はこのスクリプトと同じ docs/media
-    [string]$OutputDir = $PSScriptRoot,
+    [string]$OutputDir,
     # ffmpeg.exe の場所。省略すると C:\ffmpeg-master-latest-win64-gpl-shared\bin、次に PATH を探します
     [string]$FfmpegPath,
     # 出力の幅（px）。元の動画より大きくはしません
@@ -42,6 +42,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $OutputDir) { $OutputDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
 
 function Find-Ffmpeg {
     param([string]$Explicit)
@@ -62,6 +63,7 @@ function Get-Ladder {
     $low = [Math]::Min($Fps, 15)
     $narrow = [Math]::Min($Width, 800)
     $steps = @(
+        @{ Quality = 90; Fps = $Fps; Width = $Width },
         @{ Quality = 80; Fps = $Fps; Width = $Width },
         @{ Quality = 70; Fps = $Fps; Width = $Width },
         @{ Quality = 60; Fps = $Fps; Width = $Width },

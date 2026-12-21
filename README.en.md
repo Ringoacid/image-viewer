@@ -8,11 +8,7 @@ An image viewer for Windows that lets you scrub animated GIF and WebP files with
 
 > The user interface is currently in Japanese only.
 
-<!-- Top animated WebP: when the recording arrives, replace the still image below with this one (see docs/media/README.md)
 ![Playing an animated GIF, pausing it, stepping frame by frame and seeking](docs/media/01-animation.webp)
--->
-
-![Stepping through a paused animated GIF frame by frame](docs/store/screenshots/03-animation.png)
 
 ## Features
 
@@ -24,25 +20,13 @@ An image viewer for Windows that lets you scrub animated GIF and WebP files with
 - Save rotation and flips (JPEG keeps its pixels and only the EXIF orientation changes), move to the Recycle Bin.
 - Light and dark themes.
 
-<!-- Animated WebP goes here: docs/media/02-quick-open.webp
-![A large image opening right after a double-click in File Explorer](docs/media/02-quick-open.webp)
--->
+![Opening an 8000×6000 image and zooming in to see its details at full resolution](docs/media/02-quick-open.webp)
 
-<!-- Animated WebP goes here: docs/media/03-folder-browsing.webp
 ![Flipping through the images in a folder with the arrow keys](docs/media/03-folder-browsing.webp)
--->
 
-<!-- Animated WebP goes here: docs/media/04-ocr-select-copy.webp
 ![Recognizing the text in an image, then selecting and copying it](docs/media/04-ocr-select-copy.webp)
--->
 
-<!-- Animated WebP goes here: docs/media/05-zoom-fullscreen.webp
 ![Zooming and panning, then full screen with the playback bar showing and hiding](docs/media/05-zoom-fullscreen.webp)
--->
-
-<!-- Animated WebP goes here: docs/media/06-rotate-save.webp (optional)
-![Rotating an image and saving its orientation](docs/media/06-rotate-save.webp)
--->
 
 ## Install
 

@@ -89,3 +89,7 @@ PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppの
 ## Microsoft Store 版（MSIX）
 
 `-p:Distribution=Store`でビルドすると`STORE_BUILD`が定義され、`AppEdition.IsStore`が真になります。`Helpers/Associations/`はソースごと外し、GitHub Releasesの更新確認は`AppEdition`で止めます。常駐の通信の名前も`ImageViewer.Store.*`に変えます。サインイン時の常駐は、HKCUのRunの代わりにMSIXのスタートアップ タスク（`StoreStartupTask`）を使い、その起動では引数を`--resident`に置き換えます（`Program.Main`）。MSIXは`packaging/msix/build-msix.ps1`で作ります（`dist/msix/`）。ViewerChecksは通常の構成だけで実行します。違いと手順は`docs/DISTRIBUTION.md`にまとめています。
+
+## README のアニメーション WebP
+
+画面を録画せず、`tools/DemoRecorder`がアプリ本体の`ViewerWindow`を画面の外で動かし、中身を`RenderTargetBitmap`でコマにして作ります。`docs/media/record-demos.ps1`が、サンプル画像の作成、録画（MP4）、WebP への変換までを行います（手順と制限は`docs/media/README.md`）。`DemoRecorder`は`InternalsVisibleTo`で`ImageViewer`の内部に触れ、クリップボードへの書き込みは`ViewerViewModel.SetClipboardTextAction`で差し替えます。画面が変わったら、`record-demos.ps1`を実行して WebP を撮り直してください。
