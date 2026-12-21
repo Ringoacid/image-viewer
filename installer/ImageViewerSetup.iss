@@ -2,7 +2,7 @@
 ; 画面に出す名前は、インストール時の言語に合わせて {cm:AppDisplayName}（アニメーション画像ビューアー / Animated Image Viewer）を使います。
 ; RegisteredName は RegisteredApplications の値の名前で、画面に出ない識別子です。1.8 以前の登録を引き継ぐため変えません。
 #define RegisteredName "Image Viewer"
-#define MyAppVersion "1.8.0.0"
+#define MyAppVersion "1.9.0.0"
 #define BuildOutput "..\dist\ImageViewer-win-x64"
 
 [Setup]

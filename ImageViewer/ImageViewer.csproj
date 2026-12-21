@@ -14,9 +14,9 @@
     <RootNamespace>ImageViewer</RootNamespace>
     <Product>アニメーション画像ビューアー</Product>
     <Description>アニメーション画像ビューアー</Description>
-    <Version>1.8.0</Version>
-    <AssemblyVersion>1.8.0.0</AssemblyVersion>
-    <FileVersion>1.8.0.0</FileVersion>
+    <Version>1.9.0</Version>
+    <AssemblyVersion>1.9.0.0</AssemblyVersion>
+    <FileVersion>1.9.0.0</FileVersion>
     <!--
       配布物（release.ps1 と build-msix.ps1 の RID を指定した発行）は ReadyToRun で事前にコンパイルし、
       常駐していないときの起動で JIT にかかる時間を減らします。測り方と結果は docs/performance/README.md にあります。
