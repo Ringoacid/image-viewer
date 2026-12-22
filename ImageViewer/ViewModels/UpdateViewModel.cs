@@ -8,7 +8,7 @@ using System.IO;
 namespace ImageViewer.ViewModels;
 
 /// <summary>
-/// GitHub Releases（公開 API および gh コマンドフォールバック）を使ったアプリの更新確認とインストールを管理します。
+/// GitHub Releases の公開 API を使ったアプリの更新確認とインストールを管理します。
 /// </summary>
 public partial class UpdateViewModel : ObservableObject, IDisposable
 {
@@ -148,9 +148,8 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
                 HasUpdate = true;
                 IsUpToDate = false;
                 IsBannerDismissed = false;
-                string via = result.LatestRelease.Source == AppUpdateSource.GhCli ? "（gh コマンド経由）" : "";
                 string sizeText = result.TargetAsset is { Size: > 0 } asset ? $"・{FormatSize(asset.Size)}" : "";
-                StatusMessage = $"{result.LatestRelease.Name} を確認しました{via}（{InstallKindText}{sizeText}）。";
+                StatusMessage = $"{result.LatestRelease.Name} を確認しました（{InstallKindText}{sizeText}）。";
             }
             else if (result.LatestRelease is not null && result.LatestRelease.Version > result.CurrentVersion
                 && result.TargetAsset is null)
@@ -168,11 +167,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
                 HasUpdate = false;
                 IsUpToDate = true;
                 LatestVersionText = result.LatestRelease?.Version.ToString() ?? "";
-                if (!silentOnFailure)
-                {
-                    string via = result.LatestRelease?.Source == AppUpdateSource.GhCli ? "（gh コマンド経由）" : "";
-                    StatusMessage = $"お使いの{AppInfo.DisplayName} {CurrentVersionText} は最新です{via}。";
-                }
+                if (!silentOnFailure) StatusMessage = $"お使いの{AppInfo.DisplayName} {CurrentVersionText} は最新です。";
             }
         }
         catch (OperationCanceledException)
@@ -203,9 +198,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
         DownloadProgress = 0;
         IsDownloadIndeterminate = asset.Size <= 0;
         DownloadProgressText = asset.Size > 0 ? $"0.0 / {asset.Size / 1_000_000.0:0.0} MB" : "ダウンロード中…";
-        StatusMessage = release.Source == AppUpdateSource.GhCli
-            ? "gh コマンドで更新ファイルをダウンロードしています…"
-            : "更新ファイルをダウンロードしています…";
+        StatusMessage = "更新ファイルをダウンロードしています…";
 
         try
         {

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -22,8 +21,8 @@ using ImageViewer.Views.Windows;
 namespace ViewerChecks;
 
 /// <summary>
-/// GitHub Releases からの更新確認・gh フォールバック・ダウンロード検証・更新スクリプト生成・画面表示を確認します。
-/// すべての検証はモックを使い、ネットワークや外部の gh プロセスへ接続しません。
+/// GitHub Releases からの更新確認・ダウンロード検証・更新スクリプト生成・画面表示を確認します。
+/// すべての検証はモックを使い、ネットワークへ接続しません。
 /// </summary>
 internal static class UpdateChecks
 {
@@ -31,7 +30,8 @@ internal static class UpdateChecks
     {
         yield return Case("update version parsing and asset selection match install kind", VersionAndAssetAsync);
         yield return Case("public GitHub API check, HTTP download, SHA-256 verification, and reuse", PublicApiFlowAsync);
-        yield return Case("private repo falls back to gh CLI for checking and downloading", GhFallbackFlowAsync);
+        yield return Case("GitHub failures are reported without running another program", ApiFailureAsync);
+        yield return Case("the launch folder is released after resolving a relative image path", LaunchDirectoryAsync);
         yield return Case("portable ZIP extraction and update scripts handle both install kinds", InstallPreparationAsync);
         yield return Case("update view model, settings persistence, and WPF banner/settings UI", ViewModelAndUiAsync);
     }
@@ -87,9 +87,9 @@ internal static class UpdateChecks
 
         // ドラフト・プレリリース JSON は無視されます。
         string draftJson = JsonSerializer.Serialize(new { tag_name = "v2.0.0.0", draft = true, prerelease = false, assets = Array.Empty<object>() });
-        string preJson = JsonSerializer.Serialize(new { tagName = "v2.0.0.0", isDraft = false, isPrerelease = true, assets = Array.Empty<object>() });
+        string preJson = JsonSerializer.Serialize(new { tag_name = "v2.0.0.0", draft = false, prerelease = true, assets = Array.Empty<object>() });
         Check(AppUpdateService.ParseGitHubApiRelease(draftJson) is null, "draft API release is ignored");
-        Check(AppUpdateService.ParseGhCliRelease(preJson) is null, "prerelease gh release is ignored");
+        Check(AppUpdateService.ParseGitHubApiRelease(preJson) is null, "prerelease API release is ignored");
         return Task.CompletedTask;
     }
 
@@ -97,7 +97,6 @@ internal static class UpdateChecks
     {
         byte[] installerPayload = Encoding.UTF8.GetBytes("fake-inno-setup-payload-" + new string('A', 20_000));
         string sha256 = Sha256Hex(installerPayload);
-        int ghCalls = 0;
 
         string apiJson = JsonSerializer.Serialize(new
         {
@@ -135,13 +134,11 @@ internal static class UpdateChecks
             appDirectory: fixture.AppDirectory,
             downloadDirectory: fixture.DownloadDirectory,
             httpClient: new HttpClient(handler),
-            runGhAsync: (_, _) => { ghCalls++; return Task.FromResult(new ExternalCommandResult(1, "", "should not run")); },
+            startProcess: _ => throw new InvalidOperationException("checking must not start a process"),
             detectInstallerDirectory: _ => true);
 
         var check = await service.CheckForUpdateAsync(CancellationToken.None);
-        Check(ghCalls == 0, "public API success does not invoke gh");
-        Check(check.IsUpdateAvailable && check.LatestRelease is { Source: AppUpdateSource.GitHubApi }
-            && check.LatestRelease.Version == new Version(1, 7, 0, 0)
+        Check(check.IsUpdateAvailable && check.LatestRelease!.Version == new Version(1, 7, 0, 0)
             && check.TargetAsset?.Name == "ImageViewerSetup_1.7.0.0.exe",
             "public API identifies the newer installer release");
 
@@ -164,7 +161,7 @@ internal static class UpdateChecks
         var badHandler = new MockHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(installerPayload) });
         var badService = new AppUpdateService("Ringoacid/image-viewer", new Version(1, 6, 0, 0),
             fixture.AppDirectory, Path.Combine(fixture.RootDirectory, "bad-dl"), new HttpClient(badHandler),
-            (_, _) => Task.FromResult(new ExternalCommandResult(1, "", "")), detectInstallerDirectory: _ => true);
+            startProcess: null, detectInstallerDirectory: _ => true);
         await ExpectAsync<InvalidDataException>(
             () => badService.DownloadAssetAsync(check.LatestRelease!, badAsset, null, CancellationToken.None),
             "mismatched SHA-256 is rejected");
@@ -172,99 +169,64 @@ internal static class UpdateChecks
             "rejected download leaves no file on disk");
     }
 
-    private static async Task GhFallbackFlowAsync(UpdateFixture fixture)
+    private static async Task ApiFailureAsync(UpdateFixture fixture)
     {
-        byte[] zipPayload = CreatePortableZipBytes(fixture.RootDirectory, wrapInFolder: true);
-        string sha256 = Sha256Hex(zipPayload);
-        var ghCalls = new List<string[]>();
-
-        string ghJson = JsonSerializer.Serialize(new
-        {
-            tagName = "v1.7.0.0",
-            name = "Image Viewer 1.7.0.0",
-            body = "private release notes",
-            url = "https://github.com/Ringoacid/image-viewer/releases/tag/v1.7.0.0",
-            publishedAt = "2026-11-27T00:00:00Z",
-            isDraft = false,
-            isPrerelease = false,
-            assets = new[]
-            {
-                new
-                {
-                    name = "ImageViewer-win-x64.zip",
-                    size = zipPayload.Length,
-                    url = "https://github.com/Ringoacid/image-viewer/releases/download/v1.7.0.0/ImageViewer-win-x64.zip",
-                    digest = $"sha256:{sha256}",
-                },
-            },
-        });
-
-        // 非公開リポジトリは未認証 GitHub API に対して 404 Not Found を返します。
-        var privateHandler = new MockHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
-        var service = new AppUpdateService(
+        AppUpdateService Create(Func<HttpRequestMessage, HttpResponseMessage> respond) => new(
             repository: "Ringoacid/image-viewer",
             currentVersion: new Version(1, 6, 0, 0),
             appDirectory: fixture.AppDirectory,
             downloadDirectory: fixture.DownloadDirectory,
-            httpClient: new HttpClient(privateHandler),
-            runGhAsync: (args, _) =>
-            {
-                ghCalls.Add([.. args]);
-                if (args.Count >= 2 && args[0] == "release" && args[1] == "view")
-                    return Task.FromResult(new ExternalCommandResult(0, ghJson, ""));
-                if (args.Count >= 2 && args[0] == "release" && args[1] == "download")
-                {
-                    int outputIdx = args.ToList().IndexOf("--output");
-                    Check(outputIdx >= 0 && outputIdx + 1 < args.Count, "gh download passes --output path");
-                    File.WriteAllBytes(args[outputIdx + 1], zipPayload);
-                    return Task.FromResult(new ExternalCommandResult(0, "", ""));
-                }
-                return Task.FromResult(new ExternalCommandResult(1, "", "unexpected gh args"));
-            },
+            httpClient: new HttpClient(new MockHttpHandler(respond)),
+            startProcess: _ => throw new InvalidOperationException("a failed check must not start a process"),
             detectInstallerDirectory: _ => false);
 
-        var check = await service.CheckForUpdateAsync(CancellationToken.None);
-        Check(check.IsUpdateAvailable && check.LatestRelease is { Source: AppUpdateSource.GhCli }
-            && check.TargetAsset?.Name == "ImageViewer-win-x64.zip",
-            "HTTP 404 falls back to gh release view");
-        Check(ghCalls.Count == 1 && ghCalls[0].Contains("--repo") && ghCalls[0].Contains("Ringoacid/image-viewer"),
-            "gh release view targets the configured repository");
+        foreach (var (status, expected) in new[]
+        {
+            (HttpStatusCode.NotFound, "404"), (HttpStatusCode.Forbidden, "上限"), (HttpStatusCode.Unauthorized, "401"),
+            (HttpStatusCode.TooManyRequests, "上限"), (HttpStatusCode.InternalServerError, "500"),
+        })
+        {
+            var error = await ExpectAsync<AppUpdateException>(
+                () => Create(_ => new HttpResponseMessage(status)).CheckForUpdateAsync(CancellationToken.None), $"HTTP {(int)status} fails the check");
+            Check(error.Message.Contains(expected, StringComparison.Ordinal), $"HTTP {(int)status} explains the reason: {error.Message}");
+        }
+        await ExpectAsync<AppUpdateException>(() => Create(_ => throw new HttpRequestException("offline"))
+            .CheckForUpdateAsync(CancellationToken.None), "a connection failure fails the check");
+        await ExpectAsync<AppUpdateException>(() => Create(_ => throw new TaskCanceledException("timeout"))
+            .CheckForUpdateAsync(CancellationToken.None), "a timeout fails the check");
+        await ExpectAsync<AppUpdateException>(() => Create(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") })
+            .CheckForUpdateAsync(CancellationToken.None), "an unreadable response fails the check");
 
-        string downloaded = await service.DownloadAssetAsync(check.LatestRelease!, check.TargetAsset!, null, CancellationToken.None);
-        Check(File.Exists(downloaded) && File.ReadAllBytes(downloaded).SequenceEqual(zipPayload),
-            "gh release download writes and verifies the portable ZIP");
-        Check(ghCalls.Count == 2 && ghCalls[1][1] == "download" && ghCalls[1].Contains("v1.7.0.0")
-            && ghCalls[1].Contains("--pattern") && ghCalls[1].Contains("ImageViewer-win-x64.zip"),
-            "gh release download passes tag and exact asset pattern");
+        // ダウンロードの失敗でも、ほかの経路へ切り替えず、途中のファイルを残しません。
+        var asset = new AppReleaseAsset("ImageViewer-win-x64.zip", "https://downloads.example.invalid/ImageViewer-win-x64.zip", 100, new string('0', 64));
+        var release = new AppReleaseInfo("v1.7.0.0", new Version(1, 7, 0, 0), "1.7.0.0", "", "", null, [asset]);
+        foreach (var status in new[] { HttpStatusCode.NotFound, HttpStatusCode.Forbidden, HttpStatusCode.BadGateway })
+            await ExpectAsync<AppUpdateException>(() => Create(_ => new HttpResponseMessage(status))
+                .DownloadAssetAsync(release, asset, null, CancellationToken.None), $"HTTP {(int)status} fails the download");
+        await ExpectAsync<InvalidDataException>(() => Create(_ => new HttpResponseMessage(HttpStatusCode.OK))
+            .DownloadAssetAsync(release, asset with { DownloadUrl = "http://downloads.example.invalid/a.zip" }, null, CancellationToken.None),
+            "a download URL without HTTPS is rejected");
+        Check(!Directory.EnumerateFiles(fixture.DownloadDirectory, "*", SearchOption.AllDirectories).Any(), "failed downloads leave no file");
+    }
 
-        // 公開 API で確認できた後、アセットの HTTP ダウンロードだけ 404 になっても gh へフォールバックします。
-        var apiReleaseWithPrivateAsset = check.LatestRelease! with { Source = AppUpdateSource.GitHubApi };
-        string fallbackDir = Path.Combine(fixture.RootDirectory, "asset-fallback");
-        int assetGhDownloads = 0;
-        var assetFallbackService = new AppUpdateService("Ringoacid/image-viewer", new Version(1, 6, 0, 0),
-            fixture.AppDirectory, fallbackDir, new HttpClient(privateHandler),
-            (args, _) =>
-            {
-                assetGhDownloads++;
-                int outputIdx = args.ToList().IndexOf("--output");
-                File.WriteAllBytes(args[outputIdx + 1], zipPayload);
-                return Task.FromResult(new ExternalCommandResult(0, "", ""));
-            }, detectInstallerDirectory: _ => false);
-        string fallbackDownloaded = await assetFallbackService.DownloadAssetAsync(
-            apiReleaseWithPrivateAsset, check.TargetAsset!, null, CancellationToken.None);
-        Check(assetGhDownloads == 1 && File.Exists(fallbackDownloaded),
-            "HTTP 404 during asset download falls back to gh release download");
-
-        // HTTP 404 かつ gh 未導入時は利用者に原因が伝わる例外になります。
-        var missingGhService = new AppUpdateService("Ringoacid/image-viewer", new Version(1, 6, 0, 0),
-            fixture.AppDirectory, fixture.DownloadDirectory, new HttpClient(privateHandler),
-            (_, _) => throw new Win32Exception("The system cannot find the file specified"),
-            detectInstallerDirectory: _ => false);
-        var error = await ExpectAsync<AppUpdateException>(
-            () => missingGhService.CheckForUpdateAsync(CancellationToken.None),
-            "HTTP 404 without gh reports an actionable AppUpdateException");
-        Check(error.Message.Contains("GitHub CLI", StringComparison.Ordinal),
-            "missing gh error guides the user to GitHub CLI");
+    private static Task LaunchDirectoryAsync(UpdateFixture fixture)
+    {
+        string original = Environment.CurrentDirectory;
+        try
+        {
+            Environment.CurrentDirectory = fixture.RootDirectory;
+            Check(ImageViewer.Program.ResolveRelativePath([Path.Combine("画像", "a b.png"), "extra"]) is [var path, "extra"]
+                && path == Path.Combine(fixture.RootDirectory, "画像", "a b.png"), "a relative path is resolved against the launch folder");
+            Check(ImageViewer.Program.ResolveRelativePath(["--resident"]) is ["--resident"], "switches are unchanged");
+            Check(ImageViewer.Program.ResolveRelativePath([]).Length == 0 && ImageViewer.Program.ResolveRelativePath([" "]) is [" "],
+                "empty arguments are unchanged");
+            ImageViewer.Program.LeaveLaunchDirectory();
+            Check(Path.TrimEndingDirectorySeparator(Environment.CurrentDirectory).Equals(
+                Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase),
+                "the working folder moves to the app folder");
+        }
+        finally { Environment.CurrentDirectory = original; }
+        return Task.CompletedTask;
     }
 
     private static Task InstallPreparationAsync(UpdateFixture fixture)
@@ -307,7 +269,6 @@ internal static class UpdateChecks
 
         var service = new AppUpdateService("Ringoacid/image-viewer", new Version(1, 6, 0, 0),
             japaneseAppDir, fixture.DownloadDirectory, new HttpClient(new MockHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound))),
-            (_, _) => Task.FromResult(new ExternalCommandResult(1, "", "")),
             startProcess: info => launched.Add(info),
             detectInstallerDirectory: _ => true,
             getCurrentProcessId: () => 4242);
@@ -341,22 +302,23 @@ internal static class UpdateChecks
         EnsureApplication();
         byte[] setupPayload = Encoding.UTF8.GetBytes("installer-bytes-1.7.0.0");
         string sha256 = Sha256Hex(setupPayload);
-        string ghJson = JsonSerializer.Serialize(new
+        const string setupUrl = "https://github.com/Ringoacid/image-viewer/releases/download/v1.7.0.0/ImageViewerSetup_1.7.0.0.exe";
+        string apiJson = JsonSerializer.Serialize(new
         {
-            tagName = "v1.7.0.0",
+            tag_name = "v1.7.0.0",
             name = "Image Viewer 1.7.0.0",
             body = "新機能",
-            url = "https://github.com/Ringoacid/image-viewer/releases/tag/v1.7.0.0",
-            publishedAt = "2026-11-27T00:00:00Z",
-            isDraft = false,
-            isPrerelease = false,
+            html_url = "https://github.com/Ringoacid/image-viewer/releases/tag/v1.7.0.0",
+            published_at = "2026-11-27T00:00:00Z",
+            draft = false,
+            prerelease = false,
             assets = new[]
             {
                 new
                 {
                     name = "ImageViewerSetup_1.7.0.0.exe",
                     size = setupPayload.Length,
-                    url = "https://github.com/Ringoacid/image-viewer/releases/download/v1.7.0.0/ImageViewerSetup_1.7.0.0.exe",
+                    browser_download_url = setupUrl,
                     digest = $"sha256:{sha256}",
                 },
             },
@@ -369,14 +331,11 @@ internal static class UpdateChecks
             currentVersion: new Version(1, 6, 0, 0),
             appDirectory: fixture.AppDirectory,
             downloadDirectory: fixture.DownloadDirectory,
-            httpClient: new HttpClient(new MockHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound))),
-            runGhAsync: (args, _) =>
+            httpClient: new HttpClient(new MockHttpHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
             {
-                if (args[1] == "view") return Task.FromResult(new ExternalCommandResult(0, ghJson, ""));
-                int outputIdx = args.ToList().IndexOf("--output");
-                File.WriteAllBytes(args[outputIdx + 1], setupPayload);
-                return Task.FromResult(new ExternalCommandResult(0, "", ""));
-            },
+                Content = request.RequestUri!.AbsoluteUri == setupUrl ? new ByteArrayContent(setupPayload)
+                    : new StringContent(apiJson, Encoding.UTF8, "application/json"),
+            })),
             startProcess: info => launched.Add(info),
             detectInstallerDirectory: _ => true);
 
@@ -394,8 +353,7 @@ internal static class UpdateChecks
             var banner = (FrameworkElement)window.FindName("UpdateNotificationBanner");
             var dot = (FrameworkElement)window.FindName("UpdateBadgeDot");
             Check(banner.IsVisible && dot.IsVisible, "update banner and settings badge dot appear when an update is available");
-            Check(vm.Update.StatusMessage.Contains("gh コマンド経由", StringComparison.Ordinal),
-                "status message notes gh CLI fallback");
+            Check(vm.Update.StatusMessage.Contains("1.7.0.0", StringComparison.Ordinal), "status message names the release");
             SaveVisual(window, Path.Combine(AppContext.BaseDirectory, "artifacts", "ui-preview", "viewer-update-banner.png"));
 
             // 全画面では通知バナーを隠します。
@@ -447,7 +405,7 @@ internal static class UpdateChecks
             vm.Update.RequestShutdown = () => shutdownRequested = true;
             await vm.Update.InstallUpdateCommand.ExecuteAsync(null);
             Check(launched.Count == 1 && shutdownRequested,
-                "install command downloads via gh, launches the update script, and requests shutdown");
+                "install command downloads the asset, launches the update script, and requests shutdown");
         }
         finally { window.Close(); }
     }

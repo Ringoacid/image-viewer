@@ -1,5 +1,4 @@
 using Microsoft.Win32;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -12,12 +11,9 @@ using System.Text.Json;
 
 namespace ImageViewer.Helpers.Update;
 
-/// <summary>外部コマンドの実行結果。</summary>
-internal readonly record struct ExternalCommandResult(int ExitCode, string StandardOutput, string StandardError);
-
 /// <summary>
 /// GitHub Releases から最新バージョンを確認し、ダウンロードして更新を適用します。
-/// 公開 API で取得できない場合（非公開リポジトリなど）は、GitHub CLI（gh）へフォールバックします。
+/// 問い合わせとダウンロードはアプリ自身が HTTPS で行い、ほかのプログラムは呼び出しません。
 /// </summary>
 public sealed class AppUpdateService
 {
@@ -41,7 +37,6 @@ public sealed class AppUpdateService
     });
 
     private readonly HttpClient http;
-    private readonly Func<IReadOnlyList<string>, CancellationToken, Task<ExternalCommandResult>> runGhAsync;
     private readonly Action<ProcessStartInfo> startProcess;
     private readonly Func<string, bool> detectInstallerDirectory;
     private readonly Func<int> getCurrentProcessId;
@@ -58,7 +53,7 @@ public sealed class AppUpdateService
         string? downloadDirectory = null,
         HttpClient? httpClient = null)
         : this(repository, currentVersion, appDirectory, downloadDirectory, httpClient,
-            RunGhProcessAsync, DefaultStartProcess, DefaultDetectInstallerDirectory, () => Environment.ProcessId)
+            DefaultStartProcess, DefaultDetectInstallerDirectory, () => Environment.ProcessId)
     { }
 
     internal AppUpdateService(
@@ -67,8 +62,7 @@ public sealed class AppUpdateService
         string? appDirectory,
         string? downloadDirectory,
         HttpClient? httpClient,
-        Func<IReadOnlyList<string>, CancellationToken, Task<ExternalCommandResult>> runGhAsync,
-        Action<ProcessStartInfo>? startProcess = null,
+        Action<ProcessStartInfo>? startProcess,
         Func<string, bool>? detectInstallerDirectory = null,
         Func<int>? getCurrentProcessId = null)
     {
@@ -77,7 +71,6 @@ public sealed class AppUpdateService
         AppDirectory = NormalizeDirectoryPath(appDirectory ?? AppContext.BaseDirectory);
         DownloadDirectory = Path.GetFullPath(downloadDirectory ?? DefaultDownloadDirectory);
         http = httpClient ?? SharedHttpClient.Value;
-        this.runGhAsync = runGhAsync;
         this.startProcess = startProcess ?? DefaultStartProcess;
         this.detectInstallerDirectory = detectInstallerDirectory ?? DefaultDetectInstallerDirectory;
         this.getCurrentProcessId = getCurrentProcessId ?? (() => Environment.ProcessId);
@@ -151,45 +144,34 @@ public sealed class AppUpdateService
         }
     }
 
-    /// <summary>GitHub Releases の最新版を確認します。公開 API で取得できない場合は gh コマンドへフォールバックします。</summary>
+    /// <summary>GitHub Releases の最新版を、公開 API で確認します。</summary>
     public async Task<AppUpdateCheckResult> CheckForUpdateAsync(CancellationToken cancellationToken)
     {
         var installKind = InstallKind;
-        AppReleaseInfo? release = null;
-        HttpStatusCode? apiStatus = null;
-        Exception? apiError = null;
-
+        AppReleaseInfo? release;
+        HttpStatusCode status;
         try
         {
-            var apiResult = await TryFetchLatestFromGitHubApiAsync(cancellationToken);
-            release = apiResult.Release;
-            apiStatus = apiResult.StatusCode;
+            (release, status) = await TryFetchLatestFromGitHubApiAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        catch (OperationCanceledException ex)
         {
-            apiError = ex;
+            throw new AppUpdateException("GitHub から応答がありませんでした。時間をおいてもう一度お試しください。", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new AppUpdateException($"GitHub へ接続できませんでした。 {ex.Message}", ex);
+        }
+        catch (JsonException ex)
+        {
+            throw new AppUpdateException("GitHub から受け取ったリリース情報を読み取れませんでした。", ex);
         }
 
-        if (release is null)
-        {
-            try
-            {
-                release = await FetchLatestFromGhCliAsync(cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ghEx)
-            {
-                throw BuildCheckFailureException(apiStatus, apiError, ghEx);
-            }
-        }
-
+        if (status != HttpStatusCode.OK) throw BuildStatusException(status);
         if (release is null)
             return new AppUpdateCheckResult(CurrentVersion, null, null, installKind, IsUpdateAvailable: false);
 
@@ -228,16 +210,7 @@ public sealed class AppUpdateService
         string tempPath = Path.Combine(versionDir, $"{safeFileName}.{Guid.NewGuid():N}.tmp");
         try
         {
-            bool downloaded = false;
-            if (release.Source == AppUpdateSource.GitHubApi && !string.IsNullOrWhiteSpace(asset.DownloadUrl))
-            {
-                downloaded = await TryDownloadViaHttpAsync(asset, tempPath, progress, cancellationToken);
-            }
-
-            if (!downloaded)
-            {
-                await DownloadViaGhCliAsync(release, asset, tempPath, progress, cancellationToken);
-            }
+            await DownloadViaHttpAsync(asset, tempPath, progress, cancellationToken);
 
             if (!await VerifyDownloadedFileAsync(tempPath, asset, cancellationToken))
             {
@@ -473,33 +446,11 @@ public sealed class AppUpdateService
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
-        if (!response.IsSuccessStatusCode)
+        if (response.StatusCode != HttpStatusCode.OK)
             return (null, response.StatusCode);
 
         string json = await response.Content.ReadAsStringAsync(timeoutCts.Token);
         return (ParseGitHubApiRelease(json), response.StatusCode);
-    }
-
-    private async Task<AppReleaseInfo?> FetchLatestFromGhCliAsync(CancellationToken cancellationToken)
-    {
-        string[] args =
-        [
-            "release", "view",
-            "--repo", Repository,
-            "--json", "tagName,name,body,url,publishedAt,isDraft,isPrerelease,assets",
-        ];
-        var result = await runGhAsync(args, cancellationToken);
-        if (result.ExitCode != 0)
-        {
-            string details = string.IsNullOrWhiteSpace(result.StandardError)
-                ? result.StandardOutput.Trim()
-                : result.StandardError.Trim();
-            throw new AppUpdateException(string.IsNullOrWhiteSpace(details)
-                ? $"gh コマンドが終了コード {result.ExitCode} で失敗しました。"
-                : details);
-        }
-
-        return ParseGhCliRelease(result.StandardOutput);
     }
 
     internal static AppReleaseInfo? ParseGitHubApiRelease(string json)
@@ -532,56 +483,22 @@ public sealed class AppUpdateService
             Body: GetString(root, "body"),
             HtmlUrl: GetString(root, "html_url"),
             PublishedAt: GetDateTimeOffset(root, "published_at"),
-            Assets: assets,
-            Source: AppUpdateSource.GitHubApi);
+            Assets: assets);
     }
 
-    internal static AppReleaseInfo? ParseGhCliRelease(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (GetBool(root, "isDraft") || GetBool(root, "isPrerelease")) return null;
-
-        string tagName = GetString(root, "tagName");
-        if (!TryParseReleaseVersion(tagName, out var version)) return null;
-
-        var assets = new List<AppReleaseAsset>();
-        if (root.TryGetProperty("assets", out var assetsElement) && assetsElement.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in assetsElement.EnumerateArray())
-            {
-                string assetName = GetString(item, "name");
-                string url = GetString(item, "url");
-                long size = GetInt64(item, "size");
-                string? sha256 = ParseSha256Digest(GetOptionalString(item, "digest"));
-                if (!string.IsNullOrWhiteSpace(assetName))
-                    assets.Add(new AppReleaseAsset(assetName, url, size, sha256));
-            }
-        }
-
-        return new AppReleaseInfo(
-            TagName: tagName,
-            Version: version,
-            Name: GetString(root, "name", fallback: tagName),
-            Body: GetString(root, "body"),
-            HtmlUrl: GetString(root, "url"),
-            PublishedAt: GetDateTimeOffset(root, "publishedAt"),
-            Assets: assets,
-            Source: AppUpdateSource.GhCli);
-    }
-
-    private async Task<bool> TryDownloadViaHttpAsync(
+    private async Task DownloadViaHttpAsync(
         AppReleaseAsset asset,
         string destinationPath,
         IProgress<AppUpdateDownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, asset.DownloadUrl);
+        if (!Uri.TryCreate(asset.DownloadUrl, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidDataException($"{asset.Name} のダウンロード先が正しくありません。");
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
-            return false;
+        if (!response.IsSuccessStatusCode)
+            throw new AppUpdateException($"更新ファイルをダウンロードできませんでした（HTTP {(int)response.StatusCode}）。");
 
-        response.EnsureSuccessStatusCode();
         long totalBytes = response.Content.Headers.ContentLength ?? asset.Size;
         progress?.Report(new AppUpdateDownloadProgress(0, totalBytes));
 
@@ -600,81 +517,6 @@ public sealed class AppUpdateService
         }
 
         await target.FlushAsync(cancellationToken);
-        return true;
-    }
-
-    private async Task DownloadViaGhCliAsync(
-        AppReleaseInfo release,
-        AppReleaseAsset asset,
-        string destinationPath,
-        IProgress<AppUpdateDownloadProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        progress?.Report(new AppUpdateDownloadProgress(0, asset.Size));
-
-        string[] args =
-        [
-            "release", "download", release.TagName,
-            "--repo", Repository,
-            "--pattern", asset.Name,
-            "--output", destinationPath,
-            "--clobber",
-        ];
-
-        using var monitorCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task? monitorTask = null;
-        if (progress is not null)
-        {
-            monitorTask = Task.Run(async () =>
-            {
-                while (!monitorCts.Token.IsCancellationRequested)
-                {
-                    try { await Task.Delay(200, monitorCts.Token); }
-                    catch (OperationCanceledException) { break; }
-
-                    try
-                    {
-                        var info = new FileInfo(destinationPath);
-                        if (info.Exists)
-                            progress.Report(new AppUpdateDownloadProgress(info.Length, asset.Size));
-                    }
-                    catch (IOException) { }
-                }
-            }, CancellationToken.None);
-        }
-
-        ExternalCommandResult result;
-        try
-        {
-            result = await runGhAsync(args, cancellationToken);
-        }
-        catch (Win32Exception ex)
-        {
-            throw new AppUpdateException(
-                "GitHub CLI（gh）が見つからないため、更新ファイルをダウンロードできませんでした。", ex);
-        }
-        finally
-        {
-            monitorCts.Cancel();
-            if (monitorTask is not null)
-            {
-                try { await monitorTask; }
-                catch (OperationCanceledException) { }
-            }
-        }
-
-        if (result.ExitCode != 0)
-        {
-            string details = string.IsNullOrWhiteSpace(result.StandardError)
-                ? result.StandardOutput.Trim()
-                : result.StandardError.Trim();
-            throw new AppUpdateException(string.IsNullOrWhiteSpace(details)
-                ? $"gh でのダウンロードに失敗しました（終了コード {result.ExitCode}）。"
-                : $"gh でのダウンロードに失敗しました。 {details}");
-        }
-
-        if (!File.Exists(destinationPath))
-            throw new IOException($"gh でのダウンロード後にファイルが見つかりませんでした: {asset.Name}");
     }
 
     private static async Task<bool> VerifyDownloadedFileAsync(
@@ -703,73 +545,13 @@ public sealed class AppUpdateService
         return hex.Length == 64 && hex.All(Uri.IsHexDigit) ? hex.ToLowerInvariant() : null;
     }
 
-    private static AppUpdateException BuildCheckFailureException(
-        HttpStatusCode? apiStatus,
-        Exception? apiError,
-        Exception ghError)
+    private static AppUpdateException BuildStatusException(HttpStatusCode status) => status switch
     {
-        bool ghNotFound = ghError is Win32Exception;
-        if (apiStatus is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            if (ghNotFound)
-            {
-                return new AppUpdateException(
-                    "GitHub から更新を確認できませんでした。非公開リポジトリの場合は GitHub CLI（gh）をインストールしてログインしてください。",
-                    ghError);
-            }
-            return new AppUpdateException(
-                $"GitHub API と gh コマンドの両方で更新を確認できませんでした。 {ghError.Message}",
-                ghError);
-        }
-
-        if (apiError is not null)
-        {
-            return ghNotFound
-                ? new AppUpdateException($"GitHub へ接続できませんでした。 {apiError.Message}", apiError)
-                : new AppUpdateException($"更新を確認できませんでした。 {apiError.Message} / gh: {ghError.Message}", ghError);
-        }
-
-        string statusText = apiStatus is null ? "" : $"（HTTP {(int)apiStatus}）";
-        return new AppUpdateException($"更新を確認できませんでした{statusText}。 {ghError.Message}", ghError);
-    }
-
-    private static async Task<ExternalCommandResult> RunGhProcessAsync(
-        IReadOnlyList<string> arguments,
-        CancellationToken cancellationToken)
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "gh",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (string arg in arguments) startInfo.ArgumentList.Add(arg);
-
-        using var process = Process.Start(startInfo)
-            ?? throw new Win32Exception("gh プロセスを起動できませんでした。");
-
-        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        Task<string> stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-
-        try
-        {
-            await process.WaitForExitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
-            throw;
-        }
-
-        string stdout = await stdoutTask;
-        string stderr = await stderrTask;
-        return new ExternalCommandResult(process.ExitCode, stdout, stderr);
-    }
+        HttpStatusCode.NotFound => new AppUpdateException("公開されているリリースが見つかりませんでした（HTTP 404）。"),
+        HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests => new AppUpdateException(
+            $"GitHub への問い合わせの回数が上限に達している可能性があります（HTTP {(int)status}）。時間をおいてもう一度お試しください。"),
+        _ => new AppUpdateException($"更新を確認できませんでした（HTTP {(int)status}）。"),
+    };
 
     private static void DefaultStartProcess(ProcessStartInfo startInfo)
     {
