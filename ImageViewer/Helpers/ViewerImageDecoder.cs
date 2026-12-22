@@ -82,8 +82,53 @@ public static class ViewerImageDecoder
         return DecodeStatic(path, shareFile: true);
     }
 
+    /// <summary>空きメモリを確かめずに読み込む大きさ。ここまでは、これまでどおり必ず読み込みます。</summary>
+    private const long AlwaysAllowedBytes = 1L << 30;
+
+    /// <summary>使える物理メモリ（バイト）を調べる処理。検証では差し替えます。</summary>
+    internal static Func<long> GetAvailableMemory { get; set; } = ReadAvailableMemory;
+
+    /// <summary>
+    /// 小さなファイルでも、展開すると数 GB になる画像があります。ヘッダーの大きさから必要なメモリを見積もり、
+    /// 空きメモリに収まらない画像は、展開する前に断ります。大きさを読み取れない形式は、デコーダーの上限に任せます。
+    /// </summary>
+    private static void CheckRequiredMemory(string path)
+    {
+        long pixels;
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            var size = ImageHeader.ReadSize(stream);
+            if (size is null) return;
+            pixels = size.Value.Width * size.Value.Height;
+        }
+        // デコーダーと表示用の 2 か所に、1 画素 4 バイトの画素を持つとみなします。
+        if (pixels <= AlwaysAllowedBytes / 8) return;
+        double required = pixels * 8.0;
+        if (required <= GetAvailableMemory()) return;
+        throw new IOException($"画像が大きすぎます。表示には約 {required / (1L << 30):0.0} GB の空きメモリが必要です。");
+    }
+
+    private static long ReadAvailableMemory()
+    {
+        var status = new MemoryStatus { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatus>() };
+        // 調べられないときは、これまでどおり読み込みます。
+        return GlobalMemoryStatusEx(ref status) ? (long)Math.Min(status.AvailablePhysical, long.MaxValue) : long.MaxValue;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Length, MemoryLoad;
+        public ulong TotalPhysical, AvailablePhysical, TotalPageFile, AvailablePageFile, TotalVirtual, AvailableVirtual, AvailableExtendedVirtual;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
     private static DecodedViewerImage DecodeStatic(string path, bool shareFile = false)
     {
+        CheckRequiredMemory(path);
         if (TryDecodeEightBitPng(path, shareFile, out var png))
             return new DecodedViewerImage([png!], [TimeSpan.FromMilliseconds(100)]);
 
