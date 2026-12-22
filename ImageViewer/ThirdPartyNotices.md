@@ -12,7 +12,7 @@ Image Viewerは、以下のコンポーネントとNuGetパッケージを使用
 
 ## SkiaSharp / SkiaSharp.NativeAssets.Win32
 
-アニメーションGIF/WebPの読み込みに、`SkiaSharp` 3.119.4と、Windows用のネイティブ依存パッケージ`SkiaSharp.NativeAssets.Win32` 3.119.4を使用しています。SkiaSharpはMIT Licenseで提供されています。
+アニメーションGIF/WebPの読み込みに、`SkiaSharp` 4.159.0と、Windows用のネイティブ依存パッケージ`SkiaSharp.NativeAssets.Win32` 4.159.0を使用しています。SkiaSharpはMIT Licenseで提供されています。
 
 Copyright (c) 2015-2016 Xamarin, Inc.
 
@@ -24,9 +24,9 @@ Windows用のネイティブライブラリーに含まれるSkia本体は、BSD
 
 パッケージとライセンスの原文は、次のリンクを参照してください。
 
-- [SkiaSharp 3.119.4](https://www.nuget.org/packages/SkiaSharp/3.119.4)
-- [SkiaSharp.NativeAssets.Win32 3.119.4](https://www.nuget.org/packages/SkiaSharp.NativeAssets.Win32/3.119.4)
-- [SkiaSharpのMITライセンス原文](https://github.com/mono/SkiaSharp/blob/v3.119.4/LICENSE.md)
+- [SkiaSharp 4.159.0](https://www.nuget.org/packages/SkiaSharp/4.159.0)
+- [SkiaSharp.NativeAssets.Win32 4.159.0](https://www.nuget.org/packages/SkiaSharp.NativeAssets.Win32/4.159.0)
+- [SkiaSharpのMITライセンス原文](https://github.com/mono/SkiaSharp/blob/v4.159.0/LICENSE.md)
 
 ## OpenCV（OpenCvSharpExtern.dll に含まれるもの）
 

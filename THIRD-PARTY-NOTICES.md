@@ -12,7 +12,7 @@ Image Viewer は [MIT License](LICENSE) で公開しています。次の部品�
 | --- | --- | --- | --- |
 | .NET runtime and WPF (self-contained) | 10.0 | MIT | Bundled because the app is published self-contained. Third-party notices: https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT and https://github.com/dotnet/wpf/blob/main/THIRD-PARTY-NOTICES.TXT |
 | CommunityToolkit.Mvvm | 8.4.2 | MIT | © .NET Foundation and Contributors |
-| SkiaSharp / SkiaSharp.NativeAssets.Win32 | 3.119.4 | MIT (Skia: BSD-3-Clause) | `ThirdPartyLicenses/SkiaSharp-LICENSE.txt`, `ThirdPartyLicenses/SkiaSharp.NativeAssets.Win32-THIRD-PARTY-NOTICES.txt` |
+| SkiaSharp / SkiaSharp.NativeAssets.Win32 | 4.159.0 | MIT (Skia: BSD-3-Clause) | `ThirdPartyLicenses/SkiaSharp-LICENSE.txt`, `ThirdPartyLicenses/SkiaSharp.NativeAssets.Win32-THIRD-PARTY-NOTICES.txt` |
 | OpenCvSharp4 / OpenCvSharp4.runtime.win | 4.13.0 | Apache-2.0 | © 2008 shimat |
 | OpenCV (inside `OpenCvSharpExtern.dll`) | 4.13 | Apache-2.0 | OpenCV links image codecs such as libjpeg-turbo, libpng, libtiff, libwebp, OpenJPEG and zlib under their own permissive licenses. See https://github.com/opencv/opencv/tree/4.x/3rdparty |
 | Microsoft.ML.OnnxRuntime.Managed | 1.24.4 | MIT | Managed wrapper only. `ThirdPartyLicenses/OnnxRuntime-LICENSE.txt` |
