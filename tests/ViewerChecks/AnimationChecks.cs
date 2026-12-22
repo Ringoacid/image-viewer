@@ -28,6 +28,7 @@ internal static class AnimationChecks
         yield return Case("animation timeline respects boundaries and loop completion", TimelineAsync);
         yield return Case("animation decoder rejects malformed and oversized data", DecoderGuardsAsync);
         yield return Case("long high-resolution WebP supports random access and playback", LongAnimationAsync);
+        yield return Case("seeking far into an animation of differences matches playing it in order", DistantSeekAsync);
         yield return Case("animation playback pauses, resumes, and stops", PlaybackAsync);
         yield return Case("animation seek and frame stepping preserve exact frames", SeekAsync);
         yield return Case("finite animation loops stop and can replay", FiniteLoopsAsync);
@@ -174,6 +175,41 @@ internal static class AnimationChecks
                 "long animation can return directly to its beginning");
         }
         finally { vm.Close(); }
+    }
+
+    private static Task DistantSeekAsync(AnimationFixture fixture)
+    {
+        // 前のフレームとの差分だけを持つ、上限と同じ 10,000 フレーム。各フレームは 1 画素だけを塗ります。
+        const int width = 64, height = 64, count = 10_000;
+        string path = Path.Combine(fixture.RootDirectory, "差分.gif");
+        AnimationFixture.WriteDifferenceGif(path, width, height, count, disposal: _ => 1);
+        using (var decoded = ViewerImageDecoder.Decode(path))
+        {
+            Check(decoded.Frames.Count == count, "every frame is available");
+            foreach (int index in new[] { count - 1, 0, 9_000, 9_010, 8_990, 1 })
+            {
+                var frame = decoded.Frames[index];
+                foreach (int painted in new[] { 0, 1, index / 2, index }.Where(painted => painted > 0 && painted <= index && index - painted < width * height))
+                    Pixel(frame, painted % width, painted / width % height, FrameColors[painted % 3], $"frame {index + 1} keeps the pixel of frame {painted + 1}");
+            }
+        }
+
+        // 元に戻す・背景に戻す指定が混ざっていても、順に再生した結果と、飛ばして表示した結果は同じです。
+        string mixed = Path.Combine(fixture.RootDirectory, "差分 混在.gif");
+        AnimationFixture.WriteDifferenceGif(mixed, 1200, 800, 120, disposal: index => (index % 7) switch { 3 => 3, 5 => 2, _ => 1 });
+        using var ordered = ViewerImageDecoder.Decode(mixed);
+        using var jumping = ViewerImageDecoder.Decode(mixed);
+        var expected = Enumerable.Range(0, 120).Select(index => SHA(ordered.Frames[index])).ToArray();
+        foreach (int index in new[] { 119, 3, 4, 40, 60, 59, 61, 110, 10, 24, 25, 26, 0, 118 })
+            Check(SHA(jumping.Frames[index]) == expected[index], $"jumping to frame {index + 1} matches playing in order");
+        return Task.CompletedTask;
+
+        static string SHA(BitmapSource frame)
+        {
+            var pixels = new byte[frame.PixelWidth * frame.PixelHeight * 4];
+            new FormatConvertedBitmap(frame, PixelFormats.Pbgra32, null, 0).CopyPixels(pixels, frame.PixelWidth * 4, 0);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pixels));
+        }
     }
 
     private static async Task PlaybackAsync(AnimationFixture fixture)
@@ -780,6 +816,37 @@ internal static class AnimationChecks
             Check(absolute.StartsWith(artifacts + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
                 "animation fixture cleanup stays inside the artifacts directory");
             Directory.Delete(absolute, recursive: true);
+        }
+
+        /// <summary>1 フレーム目は全体を赤で塗り、2 フレーム目以降は 1 画素だけを塗る GIF。</summary>
+        internal static void WriteDifferenceGif(string path, int width, int height, int count, Func<int, int> disposal)
+        {
+            using var bytes = new MemoryStream();
+            using var writer = new BinaryWriter(bytes, Encoding.ASCII, leaveOpen: true);
+            writer.Write("GIF89a"u8);
+            writer.Write((ushort)width);
+            writer.Write((ushort)height);
+            writer.Write(new byte[] { 0xF1, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255 });
+            for (int i = 0; i < count; i++)
+            {
+                writer.Write(new byte[] { 0x21, 0xF9, 4, (byte)((disposal(i) << 2) | 1), 1, 0, 0, 0, 0x2C });
+                writer.Write((ushort)(i == 0 ? 0 : i % width));
+                writer.Write((ushort)(i == 0 ? 0 : i / width % height));
+                int frameWidth = i == 0 ? width : 1, frameHeight = i == 0 ? height : 1;
+                writer.Write((ushort)frameWidth);
+                writer.Write((ushort)frameHeight);
+                writer.Write(new byte[] { 0, 2 });
+                byte[] data = ImageFileOrientation.EncodeLzw(Enumerable.Repeat((byte)(i % 3 + 1), frameWidth * frameHeight).ToArray(), 2);
+                for (int offset = 0; offset < data.Length; offset += 255)
+                {
+                    int length = Math.Min(255, data.Length - offset);
+                    writer.Write((byte)length);
+                    writer.Write(data, offset, length);
+                }
+                writer.Write((byte)0);
+            }
+            writer.Write((byte)0x3B);
+            File.WriteAllBytes(path, bytes.ToArray());
         }
 
         // These fixtures encode known pixels independently of the application decoder. GIF's

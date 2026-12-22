@@ -374,24 +374,7 @@ public static class ViewerImageDecoder
                 lock (decodeGate)
                 {
                     if (TryGetCachedFrame(index, out cached)) return cached!;
-                    int prior = canvasFrameIndex;
-                    int required = frameInfo[index].RequiredFrame;
-                    bool canReuseCanvas = required >= 0 && prior >= required && prior < index
-                        && frameInfo[prior].DisposalMethod != SKCodecAnimationDisposalMethod.RestorePrevious;
-                    if (!canReuseCanvas)
-                    {
-                        prior = -1;
-                        canvas.Erase(SKColors.Transparent);
-                    }
-                    // PriorFrame=-1 は、必要な差分と disposal の再構成を Skia に任せます。
-                    var result = codec.GetPixels(imageInfo, canvas.GetPixels(), canvas.RowBytes,
-                        new SKCodecOptions(index, prior));
-                    if (result != SKCodecResult.Success)
-                    {
-                        canvasFrameIndex = -1;
-                        throw new IOException($"アニメーションの {index + 1} フレーム目を読み込めませんでした。 {result}");
-                    }
-                    canvasFrameIndex = index;
+                    ComposeFrame(index);
                     var image = BitmapSource.Create(imageInfo.Width, imageInfo.Height, 96, 96,
                         PixelFormats.Pbgra32, null, canvas.GetPixels(), checked(canvas.RowBytes * imageInfo.Height), canvas.RowBytes);
                     image.Freeze();
@@ -409,6 +392,44 @@ public static class ViewerImageDecoder
                     return image;
                 }
             }
+        }
+
+        /// <summary>
+        /// 指定したフレームを作業用のキャンバスに合成します。差分のもとになるフレームを、キャンバスに残っている続きから、
+        /// または単独で描けるフレームから、古い順に 1 つずつ描きます。
+        /// もとのフレームの再構成を Skia に任せると、差分の数だけ呼び出しが入れ子になるため、ここで順に指定します。
+        /// </summary>
+        private void ComposeFrame(int index)
+        {
+            var chain = new Stack<int>();
+            int prior = -1;
+            for (int frame = index; ; )
+            {
+                chain.Push(frame);
+                int required = frameInfo[frame].RequiredFrame;
+                if (required < 0) break;
+                if (canvasFrameIndex >= required && canvasFrameIndex < frame
+                    && frameInfo[canvasFrameIndex].DisposalMethod != SKCodecAnimationDisposalMethod.RestorePrevious)
+                {
+                    prior = canvasFrameIndex;
+                    break;
+                }
+                // もとのフレームは必ず前にあります。壊れたデータで終わらなくならないよう確かめます。
+                if (required >= frame) throw InvalidAnimation();
+                frame = required;
+            }
+            canvasFrameIndex = -1; // 失敗したときは、途中のキャンバスを使いません。
+            if (prior < 0) canvas.Erase(SKColors.Transparent);
+            while (chain.TryPop(out int frame))
+            {
+                // 画像を閉じた後は、長い合成を続けません。
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed), this);
+                var result = codec.GetPixels(imageInfo, canvas.GetPixels(), canvas.RowBytes, new SKCodecOptions(frame, prior));
+                if (result != SKCodecResult.Success)
+                    throw new IOException($"アニメーションの {frame + 1} フレーム目を読み込めませんでした。 {result}");
+                prior = frame;
+            }
+            canvasFrameIndex = index;
         }
 
         public bool TryGetCachedFrame(int index, out BitmapSource? frame)
