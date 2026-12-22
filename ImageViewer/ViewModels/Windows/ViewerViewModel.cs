@@ -403,6 +403,7 @@ public partial class ViewerViewModel : ObservableObject
             if (index < 0) throw new IOException("画像ファイルが移動または削除されました。");
             StatusMessage = "画像を読み込み中…";
             bool decodeAnimation = PlayAnimations;
+            await PendingOrientationSaves.WaitAsync(paths[index]);
             // 起動時に渡された画像は、Program.Main が始めた読み込みの結果を使います。
             var bitmap = await StartupImageDecode.TakeAsync(paths[index], decodeAnimation)
                 ?? await DecodeAsync(paths[index], decodeAnimation);
@@ -537,8 +538,11 @@ public partial class ViewerViewModel : ObservableObject
         UpdateSettings(saved => saved.LastImagePath = null);
     }
 
-    private Task<DecodedViewerImage> DecodeAsync(string path, bool decodeAnimation)
-        => imagePrefetch.LoadAsync(path, decodeAnimation);
+    private async Task<DecodedViewerImage> DecodeAsync(string path, bool decodeAnimation)
+    {
+        await PendingOrientationSaves.WaitAsync(path);
+        return await imagePrefetch.LoadAsync(path, decodeAnimation);
+    }
 
     private void SetCurrentImage(int index, DecodedViewerImage image, bool decodeAnimation)
     {
@@ -813,24 +817,30 @@ public partial class ViewerViewModel : ObservableObject
     internal Task FlushOrientationSaveAsync() => orientationSaveLoop ?? Task.CompletedTask;
 
     /// <summary>
-    /// 終了時に保存中の処理を待ち、続けて保存する予定だった最新の向きも保存します。
-    /// ウィンドウを閉じた後に呼ばれるため、長いアニメーションの保存を待つ間も画面は固まって見えません。
+    /// 閉じるときに保存中の処理を終わらせ、続けて保存する予定だった最新の向きも保存します。
+    /// アプリの実行中は背景で続け、常駐中のほかのウィンドウを止めません。プロセスの終了前に、残っている保存を待ちます。
     /// </summary>
     private void FinishOrientationSave()
     {
         if (orientationSaveLoop is not { IsCompleted: false } || CurrentImagePath is not { } path || !SaveOrientationToFile) return;
-        try
+        var running = orientationSaveWork;
+        var options = SaveOptions;
+        var target = orientation;
+        async Task FinishAsync()
         {
-            // 待たずに終了すると、保存の途中でプロセスが終わり、一時ファイルが残ります。
-            if (orientationSaveWork?.Wait(TimeSpan.FromMinutes(10)) == false) return;
+            try
+            {
+                if (running is not null) await running.ConfigureAwait(false);
+                if (target != savedOrientation)
+                    ImageFileOrientation.Apply(path, savedOrientation.Inverse().Then(target), options);
+            }
+            catch (Exception)
+            {
+                // 閉じた後は結果を表示できません。保存しなかった場合も、元のファイルはそのまま残ります。
+            }
         }
-        catch (AggregateException) { return; }
-        if (orientation == savedOrientation) return;
-        try { ImageFileOrientation.Apply(path, savedOrientation.Inverse().Then(orientation), SaveOptions); }
-        catch (Exception)
-        {
-            // 終了中は結果を表示できません。保存しなかった場合も、元のファイルはそのまま残ります。
-        }
+        if (PendingOrientationSaves.ContinueInBackground) PendingOrientationSaves.Add(path, FinishAsync);
+        else Task.Run(FinishAsync).Wait(TimeSpan.FromMinutes(10));
     }
 
     private void UpdateImageDetails()

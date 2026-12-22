@@ -39,8 +39,14 @@ public partial class App : Application
             settings = new ViewerSettings();
         }
 
+        // 閉じたウィンドウの回転の保存は背景で続け、プロセスを終了する前に待ちます。
+        PendingOrientationSaves.ContinueInBackground = true;
+
         // 設定が常駐のときは、ウィンドウを閉じてもプロセスを残します。ほかのプロセスがすでに常駐している場合は、通常どおり起動します。
         bool canBeResident = ResidentService.Initialize(settings, Path.Combine(Path.GetDirectoryName(store.FilePath)!, "ocr"));
+
+        // ResidentService の終了処理の後に待ちます。待っている間に届いた起動要求を、終了するプロセスが受け取らないようにするためです。
+        Exit += (_, _) => PendingOrientationSaves.WaitForExit(TimeSpan.FromMinutes(10));
 
         // サインイン時の自動起動は、ウィンドウを開かず常駐するだけです。常駐を引き受けられないときは、何もせず終了します。
         if (residentLaunch)

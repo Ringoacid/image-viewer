@@ -70,7 +70,9 @@ PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppの
 
 保存するかどうかは`OrientationSaveOptions`で決め、設定により保存しなかった場合は`OrientationSaveSkippedException`で理由を返します。形式ごとの保存は`tests/ViewerChecks/FileActionChecks.Formats.cs`で、アプリとは別に組み立てたファイルと比べて確認します。
 
-`ViewerViewModel.ConfirmDeletion`と`MoveToRecycleBin`は、検証で必ず差し替えてください。差し替えないと確認のダイアログで止まるか、利用者のごみ箱にファイルが送られます。`ViewerWindow`のコンストラクターが確認のダイアログを設定し直すため、検証ではウィンドウを作った後に差し替えます。
+`ViewerViewModel.ConfirmDeletion`と`MoveToRecycleBin`は、検証で必ず差し替えてください。差し替えないと確認のダイアログで止まるか、利用者のごみ箱にファイルが送られます。保存中にウィンドウを閉じたときは、`PendingOrientationSaves`が背景で保存を続け、`App`の終了時に待ちます（常駐中のほかのウィンドウを止めないためです）。`App`を作らない検証では、これまでどおり閉じるときに待ちます。
+
+`ViewerWindow`のコンストラクターが確認のダイアログを設定し直すため、検証ではウィンドウを作った後に差し替えます。
 
 ## 常駐（起動の高速化）
 

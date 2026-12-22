@@ -475,6 +475,47 @@ internal static partial class FileActionChecks
         closing.Close();
         var expected = ImageOrientation.FromExif(8).RotateClockwise().RotateClockwise().FlipVertical();
         Check(ImageFileOrientation.ReadJpegOrientation(File.ReadAllBytes(jpeg)) == expected.ToExif(), "closing finishes the latest pending orientation");
+
+        // アプリの実行中は、閉じたウィンドウの保存を背景で続け、ほかのウィンドウを止めません。
+        File.WriteAllBytes(jpeg, EncodeQuadrantJpeg());
+        var replace = ImageFileOrientation.ReplaceFile;
+        using var release = new ManualResetEventSlim();
+        PendingOrientationSaves.ContinueInBackground = true;
+        try
+        {
+            ImageFileOrientation.ReplaceFile = (source, destination, backup) =>
+            {
+                release.Wait(TimeSpan.FromSeconds(20));
+                replace(source, destination, backup);
+            };
+            var background = new ViewerViewModel(store);
+            await background.OpenPathAsync(jpeg);
+            background.RotateClockwiseCommand.Execute(null);
+            background.RotateClockwiseCommand.Execute(null);
+            background.RotateClockwiseCommand.Execute(null);
+            var stopwatch = Stopwatch.StartNew();
+            background.Close();
+            Check(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"closing does not wait for a slow save ({stopwatch.ElapsedMilliseconds} ms)");
+            Check(!PendingOrientationSaves.WaitForExit(TimeSpan.FromMilliseconds(100)), "the process can wait for the save before exiting");
+
+            // 保存が終わる前に同じ画像を開くと、保存した後の画像を表示します。
+            var next = new ViewerViewModel(store);
+            var opening = next.OpenPathAsync(jpeg);
+            await Task.Delay(200);
+            Check(!opening.IsCompleted, "opening the same image waits for its save");
+            release.Set();
+            await opening;
+            Check(ImageFileOrientation.ReadJpegOrientation(File.ReadAllBytes(jpeg)) == 8, "the background save finishes with the latest orientation");
+            Check(next.CurrentImage!.PixelWidth == 32, "the reopened image shows the saved orientation");
+            Check(PendingOrientationSaves.WaitForExit(TimeSpan.FromSeconds(5)), "no save remains");
+            next.Close();
+        }
+        finally
+        {
+            release.Set();
+            PendingOrientationSaves.ContinueInBackground = false;
+            ImageFileOrientation.ReplaceFile = replace;
+        }
     }
 
     private static async Task DeleteAsync(FileFixture fixture)
