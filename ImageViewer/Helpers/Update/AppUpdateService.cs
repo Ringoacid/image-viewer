@@ -1,5 +1,4 @@
 using Microsoft.Win32;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -12,14 +11,11 @@ using System.Text.Json;
 
 namespace ImageViewer.Helpers.Update;
 
-/// <summary>外部コマンドの実行結果。</summary>
-internal readonly record struct ExternalCommandResult(int ExitCode, string StandardOutput, string StandardError);
-
 /// <summary>
 /// GitHub Releases から最新バージョンを確認し、ダウンロードして更新を適用します。
-/// 公開 API で取得できない場合（非公開リポジトリなど）は、GitHub CLI（gh）へフォールバックします。
+/// 問い合わせとダウンロードはアプリ自身が HTTPS で行い、ほかのプログラムは呼び出しません。
 /// </summary>
-public sealed class AppUpdateService
+public sealed partial class AppUpdateService
 {
     public const string DefaultRepository = "Ringoacid/image-viewer";
     public const string InnoSetupAppId = "{13885F59-B99D-4C94-8F0F-358B90783059}";
@@ -41,10 +37,10 @@ public sealed class AppUpdateService
     });
 
     private readonly HttpClient http;
-    private readonly Func<IReadOnlyList<string>, CancellationToken, Task<ExternalCommandResult>> runGhAsync;
     private readonly Action<ProcessStartInfo> startProcess;
     private readonly Func<string, bool> detectInstallerDirectory;
     private readonly Func<int> getCurrentProcessId;
+    private readonly Func<string, int> countOtherInstances;
 
     public string Repository { get; }
     public Version CurrentVersion { get; }
@@ -58,7 +54,7 @@ public sealed class AppUpdateService
         string? downloadDirectory = null,
         HttpClient? httpClient = null)
         : this(repository, currentVersion, appDirectory, downloadDirectory, httpClient,
-            RunGhProcessAsync, DefaultStartProcess, DefaultDetectInstallerDirectory, () => Environment.ProcessId)
+            DefaultStartProcess)
     { }
 
     internal AppUpdateService(
@@ -67,20 +63,20 @@ public sealed class AppUpdateService
         string? appDirectory,
         string? downloadDirectory,
         HttpClient? httpClient,
-        Func<IReadOnlyList<string>, CancellationToken, Task<ExternalCommandResult>> runGhAsync,
-        Action<ProcessStartInfo>? startProcess = null,
+        Action<ProcessStartInfo>? startProcess,
         Func<string, bool>? detectInstallerDirectory = null,
-        Func<int>? getCurrentProcessId = null)
+        Func<int>? getCurrentProcessId = null,
+        Func<string, int>? countOtherInstances = null)
     {
         Repository = string.IsNullOrWhiteSpace(repository) ? DefaultRepository : repository.Trim();
         CurrentVersion = NormalizeVersion(currentVersion ?? GetAssemblyVersion());
         AppDirectory = NormalizeDirectoryPath(appDirectory ?? AppContext.BaseDirectory);
         DownloadDirectory = Path.GetFullPath(downloadDirectory ?? DefaultDownloadDirectory);
         http = httpClient ?? SharedHttpClient.Value;
-        this.runGhAsync = runGhAsync;
         this.startProcess = startProcess ?? DefaultStartProcess;
         this.detectInstallerDirectory = detectInstallerDirectory ?? DefaultDetectInstallerDirectory;
         this.getCurrentProcessId = getCurrentProcessId ?? (() => Environment.ProcessId);
+        this.countOtherInstances = countOtherInstances ?? CountOtherInstances;
     }
 
     public AppInstallKind InstallKind => detectInstallerDirectory(AppDirectory)
@@ -136,60 +132,84 @@ public sealed class AppUpdateService
             ?? assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>前回の更新で残った一時ファイルや古いダウンロードを削除します。</summary>
+    /// <summary>更新を適用できなかった理由の記録。適用するスクリプトが書き、次に起動したアプリが読んで表示します。</summary>
+    private string FailurePath => Path.Combine(DownloadDirectory, "last-update-failure.txt");
+
+    /// <summary>前回の更新を適用できなかった理由があれば返し、記録を消します。</summary>
+    public string? TakeLastFailure()
+    {
+        try
+        {
+            if (!File.Exists(FailurePath)) return null;
+            string reason = File.ReadAllText(FailurePath, Encoding.UTF8).Trim();
+            File.Delete(FailurePath);
+            return reason.Length == 0 ? null : reason;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>更新のファイルを、使い終わったとみなすまでの時間。</summary>
+    internal static readonly TimeSpan DownloadRetention = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// 前回の更新で残った一時ファイルや古いダウンロードを削除します。
+    /// ほかのウィンドウやプロセスがダウンロード・適用しているファイルを消さないよう、1 日以上変わっていないものだけを対象にします。
+    /// </summary>
     public void CleanupOldDownloads()
     {
+        try { InterruptedUpdate.Cleanup(AppDirectory); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         if (!Directory.Exists(DownloadDirectory)) return;
-        foreach (var entry in Directory.EnumerateFileSystemEntries(DownloadDirectory))
+        var threshold = DateTime.UtcNow - DownloadRetention;
+        foreach (var entry in new DirectoryInfo(DownloadDirectory).EnumerateFileSystemInfos())
         {
             try
             {
-                if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
-                else File.Delete(entry);
+                if (entry is DirectoryInfo directory)
+                {
+                    // フォルダーは、中のファイルも含めて最後に変わった時刻で判断します。ZIP から展開したファイルの更新日時は
+                    // ビルドした日時なので、この PC に作られた日時も見ます。
+                    if (directory.EnumerateFileSystemInfos("*", SearchOption.AllDirectories).Prepend(directory)
+                        .Any(item => LastChange(item) > threshold)) continue;
+                    directory.Delete(recursive: true);
+                }
+                else if (LastChange(entry) <= threshold) entry.Delete();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
+
+        static DateTime LastChange(FileSystemInfo item) =>
+            item.CreationTimeUtc > item.LastWriteTimeUtc ? item.CreationTimeUtc : item.LastWriteTimeUtc;
     }
 
-    /// <summary>GitHub Releases の最新版を確認します。公開 API で取得できない場合は gh コマンドへフォールバックします。</summary>
+    /// <summary>GitHub Releases の最新版を、公開 API で確認します。</summary>
     public async Task<AppUpdateCheckResult> CheckForUpdateAsync(CancellationToken cancellationToken)
     {
         var installKind = InstallKind;
-        AppReleaseInfo? release = null;
-        HttpStatusCode? apiStatus = null;
-        Exception? apiError = null;
-
+        AppReleaseInfo? release;
+        HttpStatusCode status;
         try
         {
-            var apiResult = await TryFetchLatestFromGitHubApiAsync(cancellationToken);
-            release = apiResult.Release;
-            apiStatus = apiResult.StatusCode;
+            (release, status) = await TryFetchLatestFromGitHubApiAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        catch (OperationCanceledException ex)
         {
-            apiError = ex;
+            throw new AppUpdateException("GitHub から応答がありませんでした。時間をおいてもう一度お試しください。", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new AppUpdateException($"GitHub へ接続できませんでした。 {ex.Message}", ex);
+        }
+        catch (JsonException ex)
+        {
+            throw new AppUpdateException("GitHub から受け取ったリリース情報を読み取れませんでした。", ex);
         }
 
-        if (release is null)
-        {
-            try
-            {
-                release = await FetchLatestFromGhCliAsync(cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ghEx)
-            {
-                throw BuildCheckFailureException(apiStatus, apiError, ghEx);
-            }
-        }
-
+        if (status != HttpStatusCode.OK) throw BuildStatusException(status);
         if (release is null)
             return new AppUpdateCheckResult(CurrentVersion, null, null, installKind, IsUpdateAvailable: false);
 
@@ -198,7 +218,7 @@ public sealed class AppUpdateService
         return new AppUpdateCheckResult(CurrentVersion, release, asset, installKind, isNewer);
     }
 
-    /// <summary>指定したリリースのアセットをダウンロードし、SHA-256 ダイジェストがあれば検証して保存先パスを返します。</summary>
+    /// <summary>指定したリリースのアセットをダウンロードし、SHA-256 ダイジェストを検証して保存先パスを返します。</summary>
     public async Task<string> DownloadAssetAsync(
         AppReleaseInfo release,
         AppReleaseAsset asset,
@@ -211,6 +231,10 @@ public sealed class AppUpdateService
         string safeFileName = Path.GetFileName(asset.Name);
         if (string.IsNullOrWhiteSpace(safeFileName) || !string.Equals(safeFileName, asset.Name, StringComparison.Ordinal))
             throw new InvalidDataException($"配布ファイル名が不正です: {asset.Name}");
+        // 照合できないファイルは実行しません。ダウンロードする前に確かめます。
+        if (string.IsNullOrEmpty(asset.Sha256))
+            throw new AppUpdateException("リリース情報に SHA-256 がなく、更新ファイルを確かめられません。リリースページから入手してください。");
+        EnsureNoOtherInstances(InstallKind);
 
         string versionDir = Path.Combine(DownloadDirectory, $"v{release.Version}");
         Directory.CreateDirectory(versionDir);
@@ -228,16 +252,7 @@ public sealed class AppUpdateService
         string tempPath = Path.Combine(versionDir, $"{safeFileName}.{Guid.NewGuid():N}.tmp");
         try
         {
-            bool downloaded = false;
-            if (release.Source == AppUpdateSource.GitHubApi && !string.IsNullOrWhiteSpace(asset.DownloadUrl))
-            {
-                downloaded = await TryDownloadViaHttpAsync(asset, tempPath, progress, cancellationToken);
-            }
-
-            if (!downloaded)
-            {
-                await DownloadViaGhCliAsync(release, asset, tempPath, progress, cancellationToken);
-            }
+            await DownloadViaHttpAsync(asset, tempPath, progress, cancellationToken);
 
             if (!await VerifyDownloadedFileAsync(tempPath, asset, cancellationToken))
             {
@@ -267,6 +282,7 @@ public sealed class AppUpdateService
         string fullPackagePath = Path.GetFullPath(downloadedFilePath);
         if (!File.Exists(fullPackagePath))
             throw new FileNotFoundException("ダウンロードした更新ファイルが見つかりません。", fullPackagePath);
+        EnsureNoOtherInstances(installKind);
 
         Directory.CreateDirectory(DownloadDirectory);
         string scriptPath = Path.Combine(DownloadDirectory, $"apply-update-{Guid.NewGuid():N}.ps1");
@@ -280,7 +296,7 @@ public sealed class AppUpdateService
         {
             if (!fullPackagePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("インストーラー版の更新ファイルは .exe である必要があります。");
-            script = BuildInstallerUpdateScript(pid, fullPackagePath, AppDirectory, launchArg, scriptPath);
+            script = BuildInstallerUpdateScript(pid, fullPackagePath, AppDirectory, launchArg, scriptPath, FailurePath);
         }
         else
         {
@@ -288,28 +304,38 @@ public sealed class AppUpdateService
                 throw new InvalidOperationException("ポータブル版の更新ファイルは .zip である必要があります。");
             string stagingRoot = Path.Combine(DownloadDirectory, $"staging-{Guid.NewGuid():N}");
             string sourceRoot = ExtractPortableArchive(fullPackagePath, stagingRoot);
-            script = BuildPortableUpdateScript(pid, sourceRoot, stagingRoot, fullPackagePath, AppDirectory, launchArg, scriptPath);
+            try { CheckPathLengths(sourceRoot, AppDirectory); }
+            catch (AppUpdateException)
+            {
+                try { Directory.Delete(stagingRoot, recursive: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                throw;
+            }
+            script = BuildPortableUpdateScript(pid, sourceRoot, stagingRoot, fullPackagePath, AppDirectory, launchArg, scriptPath, FailurePath);
         }
 
         // Windows PowerShell 5.1 で日本語パスを文字化けさせないため、UTF-8 (BOM 付き) で書き出します。
         File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = ResolveWindowsPowerShellPath(),
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        startInfo.ArgumentList.Add("-NoProfile");
-        startInfo.ArgumentList.Add("-ExecutionPolicy");
-        startInfo.ArgumentList.Add("Bypass");
-        startInfo.ArgumentList.Add("-WindowStyle");
-        startInfo.ArgumentList.Add("Hidden");
-        startInfo.ArgumentList.Add("-File");
-        startInfo.ArgumentList.Add(scriptPath);
-
+        // アプリのフォルダーを作業フォルダーにしたまま、そのフォルダーを書き換えないようにします。
+        var startInfo = CreateScriptStartInfo(scriptPath, DownloadDirectory);
         startProcess(startInfo);
         return scriptPath;
+    }
+
+    /// <summary>スクリプトを、画面を出さずに実行する設定。</summary>
+    internal static ProcessStartInfo CreateScriptStartInfo(string scriptPath, string workingDirectory)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = workingDirectory,
+        };
+        foreach (string argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath })
+            startInfo.ArgumentList.Add(argument);
+        return startInfo;
     }
 
     /// <summary>ポータブル版 ZIP を一時ディレクトリへ安全に展開し、ImageViewer.exe を含むルートを返します。</summary>
@@ -365,99 +391,50 @@ public sealed class AppUpdateService
         }
     }
 
-    internal static string BuildInstallerUpdateScript(
-        int parentPid,
-        string installerPath,
-        string installDir,
-        string? reopenImagePath,
-        string scriptPath)
+    /// <summary>
+    /// Windows PowerShell は、260 文字以上のパスを扱えません。作業用フォルダーへ写すときのパスが収まらない場所では、始める前に知らせます。
+    /// </summary>
+    private static void CheckPathLengths(string sourceRoot, string appDirectory)
     {
-        string normalizedInstallDir = TrimTrailingSlashUnlessRoot(installDir);
-        string appExePath = Path.Combine(normalizedInstallDir, ExecutableName);
-        var sb = new StringBuilder();
-        sb.AppendLine("$ErrorActionPreference = 'Stop'");
-        sb.AppendLine($"$parentPid = {parentPid}");
-        sb.AppendLine($"$installerPath = '{EscapePowerShellSingleQuoted(installerPath)}'");
-        sb.AppendLine($"$installDir = '{EscapePowerShellSingleQuoted(normalizedInstallDir)}'");
-        sb.AppendLine($"$appExePath = '{EscapePowerShellSingleQuoted(appExePath)}'");
-        sb.AppendLine($"$reopenImagePath = {(reopenImagePath is null ? "$null" : $"'{EscapePowerShellSingleQuoted(reopenImagePath)}'")}");
-        sb.AppendLine($"$scriptPath = '{EscapePowerShellSingleQuoted(scriptPath)}'");
-        sb.AppendLine();
-        sb.AppendLine("try {");
-        sb.AppendLine("    $deadline = (Get-Date).AddSeconds(30)");
-        sb.AppendLine("    while ((Get-Date) -lt $deadline) {");
-        sb.AppendLine("        if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }");
-        sb.AppendLine("        Start-Sleep -Milliseconds 200");
-        sb.AppendLine("    }");
-        sb.AppendLine("    $installerArgs = \"/SILENT /CLOSEAPPLICATIONS /NORESTART /DIR=`\"$installDir`\"\"");
-        sb.AppendLine("    $proc = Start-Process -FilePath $installerPath -ArgumentList $installerArgs -Wait -PassThru");
-        sb.AppendLine("    if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath $appExePath)) {");
-        sb.AppendLine("        if ($reopenImagePath -and (Test-Path -LiteralPath $reopenImagePath)) {");
-        sb.AppendLine("            Start-Process -FilePath $appExePath -ArgumentList @($reopenImagePath)");
-        sb.AppendLine("        } else {");
-        sb.AppendLine("            Start-Process -FilePath $appExePath");
-        sb.AppendLine("        }");
-        sb.AppendLine("    }");
-        sb.AppendLine("} finally {");
-        sb.AppendLine("    Remove-Item -LiteralPath $installerPath -Force -ErrorAction SilentlyContinue");
-        sb.AppendLine("    Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue");
-        sb.AppendLine("}");
-        return sb.ToString();
+        const int maximumFilePath = 259, maximumDirectoryPath = 247;
+        string workRoot = Path.Combine(appDirectory, WorkDirectoryName, "new");
+        foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
+        {
+            string copy = Path.Combine(workRoot, Path.GetRelativePath(sourceRoot, file));
+            if (copy.Length > maximumFilePath || Path.GetDirectoryName(copy)!.Length > maximumDirectoryPath)
+                throw new AppUpdateException("アプリを置いているフォルダーのパスが長すぎるため、更新できません。アプリのフォルダーを、もっと浅い場所へ移してから更新してください。");
+        }
     }
 
-    internal static string BuildPortableUpdateScript(
-        int parentPid,
-        string sourceRoot,
-        string stagingRoot,
-        string zipPath,
-        string appDir,
-        string? reopenImagePath,
-        string scriptPath)
+    /// <summary>
+    /// ポータブル版は、同じフォルダーのアプリがほかに動いていると、使用中のファイルを置き換えられません。
+    /// インストーラー版は、Inno Setup がほかのプロセスを閉じます。
+    /// </summary>
+    private void EnsureNoOtherInstances(AppInstallKind installKind)
     {
-        string normalizedAppDir = TrimTrailingSlashUnlessRoot(appDir);
-        string appExePath = Path.Combine(normalizedAppDir, ExecutableName);
-        var sb = new StringBuilder();
-        sb.AppendLine("$ErrorActionPreference = 'Stop'");
-        sb.AppendLine($"$parentPid = {parentPid}");
-        sb.AppendLine($"$sourceRoot = '{EscapePowerShellSingleQuoted(sourceRoot)}'");
-        sb.AppendLine($"$stagingRoot = '{EscapePowerShellSingleQuoted(stagingRoot)}'");
-        sb.AppendLine($"$zipPath = '{EscapePowerShellSingleQuoted(zipPath)}'");
-        sb.AppendLine($"$appDir = '{EscapePowerShellSingleQuoted(normalizedAppDir)}'");
-        sb.AppendLine($"$appExePath = '{EscapePowerShellSingleQuoted(appExePath)}'");
-        sb.AppendLine($"$reopenImagePath = {(reopenImagePath is null ? "$null" : $"'{EscapePowerShellSingleQuoted(reopenImagePath)}'")}");
-        sb.AppendLine($"$scriptPath = '{EscapePowerShellSingleQuoted(scriptPath)}'");
-        sb.AppendLine();
-        sb.AppendLine("try {");
-        sb.AppendLine("    $deadline = (Get-Date).AddSeconds(30)");
-        sb.AppendLine("    while ((Get-Date) -lt $deadline) {");
-        sb.AppendLine("        if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }");
-        sb.AppendLine("        Start-Sleep -Milliseconds 200");
-        sb.AppendLine("    }");
-        sb.AppendLine("    $copied = $false");
-        sb.AppendLine("    for ($attempt = 0; $attempt -lt 10; $attempt++) {");
-        sb.AppendLine("        try {");
-        sb.AppendLine("            Get-ChildItem -LiteralPath $sourceRoot -Force | ForEach-Object {");
-        sb.AppendLine("                Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force");
-        sb.AppendLine("            }");
-        sb.AppendLine("            $copied = $true");
-        sb.AppendLine("            break");
-        sb.AppendLine("        } catch {");
-        sb.AppendLine("            Start-Sleep -Milliseconds 500");
-        sb.AppendLine("        }");
-        sb.AppendLine("    }");
-        sb.AppendLine("    if ($copied -and (Test-Path -LiteralPath $appExePath)) {");
-        sb.AppendLine("        if ($reopenImagePath -and (Test-Path -LiteralPath $reopenImagePath)) {");
-        sb.AppendLine("            Start-Process -FilePath $appExePath -ArgumentList @($reopenImagePath)");
-        sb.AppendLine("        } else {");
-        sb.AppendLine("            Start-Process -FilePath $appExePath");
-        sb.AppendLine("        }");
-        sb.AppendLine("    }");
-        sb.AppendLine("} finally {");
-        sb.AppendLine("    Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue");
-        sb.AppendLine("    Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue");
-        sb.AppendLine("    Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue");
-        sb.AppendLine("}");
-        return sb.ToString();
+        if (installKind != AppInstallKind.Portable) return;
+        int count = countOtherInstances(Path.Combine(AppDirectory, ExecutableName));
+        if (count > 0)
+            throw new AppUpdateException($"{AppInfo.DisplayName}がほかに {count} 個動いています。ほかのウィンドウを閉じてから、もう一度更新してください。");
+    }
+
+    private static int CountOtherInstances(string executablePath)
+    {
+        int count = 0;
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExecutableName)))
+        {
+            using (process)
+            {
+                if (process.Id == Environment.ProcessId) continue;
+                try
+                {
+                    if (string.Equals(process.MainModule?.FileName, executablePath, StringComparison.OrdinalIgnoreCase)) count++;
+                }
+                // ほかのユーザーのプロセスや、調べている間に終了したプロセスは数えません。
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            }
+        }
+        return count;
     }
 
     private async Task<(AppReleaseInfo? Release, HttpStatusCode StatusCode)> TryFetchLatestFromGitHubApiAsync(
@@ -473,33 +450,11 @@ public sealed class AppUpdateService
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
-        if (!response.IsSuccessStatusCode)
+        if (response.StatusCode != HttpStatusCode.OK)
             return (null, response.StatusCode);
 
         string json = await response.Content.ReadAsStringAsync(timeoutCts.Token);
         return (ParseGitHubApiRelease(json), response.StatusCode);
-    }
-
-    private async Task<AppReleaseInfo?> FetchLatestFromGhCliAsync(CancellationToken cancellationToken)
-    {
-        string[] args =
-        [
-            "release", "view",
-            "--repo", Repository,
-            "--json", "tagName,name,body,url,publishedAt,isDraft,isPrerelease,assets",
-        ];
-        var result = await runGhAsync(args, cancellationToken);
-        if (result.ExitCode != 0)
-        {
-            string details = string.IsNullOrWhiteSpace(result.StandardError)
-                ? result.StandardOutput.Trim()
-                : result.StandardError.Trim();
-            throw new AppUpdateException(string.IsNullOrWhiteSpace(details)
-                ? $"gh コマンドが終了コード {result.ExitCode} で失敗しました。"
-                : details);
-        }
-
-        return ParseGhCliRelease(result.StandardOutput);
     }
 
     internal static AppReleaseInfo? ParseGitHubApiRelease(string json)
@@ -532,56 +487,22 @@ public sealed class AppUpdateService
             Body: GetString(root, "body"),
             HtmlUrl: GetString(root, "html_url"),
             PublishedAt: GetDateTimeOffset(root, "published_at"),
-            Assets: assets,
-            Source: AppUpdateSource.GitHubApi);
+            Assets: assets);
     }
 
-    internal static AppReleaseInfo? ParseGhCliRelease(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (GetBool(root, "isDraft") || GetBool(root, "isPrerelease")) return null;
-
-        string tagName = GetString(root, "tagName");
-        if (!TryParseReleaseVersion(tagName, out var version)) return null;
-
-        var assets = new List<AppReleaseAsset>();
-        if (root.TryGetProperty("assets", out var assetsElement) && assetsElement.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in assetsElement.EnumerateArray())
-            {
-                string assetName = GetString(item, "name");
-                string url = GetString(item, "url");
-                long size = GetInt64(item, "size");
-                string? sha256 = ParseSha256Digest(GetOptionalString(item, "digest"));
-                if (!string.IsNullOrWhiteSpace(assetName))
-                    assets.Add(new AppReleaseAsset(assetName, url, size, sha256));
-            }
-        }
-
-        return new AppReleaseInfo(
-            TagName: tagName,
-            Version: version,
-            Name: GetString(root, "name", fallback: tagName),
-            Body: GetString(root, "body"),
-            HtmlUrl: GetString(root, "url"),
-            PublishedAt: GetDateTimeOffset(root, "publishedAt"),
-            Assets: assets,
-            Source: AppUpdateSource.GhCli);
-    }
-
-    private async Task<bool> TryDownloadViaHttpAsync(
+    private async Task DownloadViaHttpAsync(
         AppReleaseAsset asset,
         string destinationPath,
         IProgress<AppUpdateDownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, asset.DownloadUrl);
+        if (!Uri.TryCreate(asset.DownloadUrl, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidDataException($"{asset.Name} のダウンロード先が正しくありません。");
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
-            return false;
+        if (!response.IsSuccessStatusCode)
+            throw new AppUpdateException($"更新ファイルをダウンロードできませんでした（HTTP {(int)response.StatusCode}）。");
 
-        response.EnsureSuccessStatusCode();
         long totalBytes = response.Content.Headers.ContentLength ?? asset.Size;
         progress?.Report(new AppUpdateDownloadProgress(0, totalBytes));
 
@@ -600,81 +521,6 @@ public sealed class AppUpdateService
         }
 
         await target.FlushAsync(cancellationToken);
-        return true;
-    }
-
-    private async Task DownloadViaGhCliAsync(
-        AppReleaseInfo release,
-        AppReleaseAsset asset,
-        string destinationPath,
-        IProgress<AppUpdateDownloadProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        progress?.Report(new AppUpdateDownloadProgress(0, asset.Size));
-
-        string[] args =
-        [
-            "release", "download", release.TagName,
-            "--repo", Repository,
-            "--pattern", asset.Name,
-            "--output", destinationPath,
-            "--clobber",
-        ];
-
-        using var monitorCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task? monitorTask = null;
-        if (progress is not null)
-        {
-            monitorTask = Task.Run(async () =>
-            {
-                while (!monitorCts.Token.IsCancellationRequested)
-                {
-                    try { await Task.Delay(200, monitorCts.Token); }
-                    catch (OperationCanceledException) { break; }
-
-                    try
-                    {
-                        var info = new FileInfo(destinationPath);
-                        if (info.Exists)
-                            progress.Report(new AppUpdateDownloadProgress(info.Length, asset.Size));
-                    }
-                    catch (IOException) { }
-                }
-            }, CancellationToken.None);
-        }
-
-        ExternalCommandResult result;
-        try
-        {
-            result = await runGhAsync(args, cancellationToken);
-        }
-        catch (Win32Exception ex)
-        {
-            throw new AppUpdateException(
-                "GitHub CLI（gh）が見つからないため、更新ファイルをダウンロードできませんでした。", ex);
-        }
-        finally
-        {
-            monitorCts.Cancel();
-            if (monitorTask is not null)
-            {
-                try { await monitorTask; }
-                catch (OperationCanceledException) { }
-            }
-        }
-
-        if (result.ExitCode != 0)
-        {
-            string details = string.IsNullOrWhiteSpace(result.StandardError)
-                ? result.StandardOutput.Trim()
-                : result.StandardError.Trim();
-            throw new AppUpdateException(string.IsNullOrWhiteSpace(details)
-                ? $"gh でのダウンロードに失敗しました（終了コード {result.ExitCode}）。"
-                : $"gh でのダウンロードに失敗しました。 {details}");
-        }
-
-        if (!File.Exists(destinationPath))
-            throw new IOException($"gh でのダウンロード後にファイルが見つかりませんでした: {asset.Name}");
     }
 
     private static async Task<bool> VerifyDownloadedFileAsync(
@@ -685,7 +531,7 @@ public sealed class AppUpdateService
         var info = new FileInfo(filePath);
         if (!info.Exists || info.Length == 0) return false;
         if (asset.Size > 0 && info.Length != asset.Size) return false;
-        if (string.IsNullOrEmpty(asset.Sha256)) return true;
+        if (string.IsNullOrEmpty(asset.Sha256)) return false;
 
         await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 81920, useAsync: true);
@@ -703,75 +549,15 @@ public sealed class AppUpdateService
         return hex.Length == 64 && hex.All(Uri.IsHexDigit) ? hex.ToLowerInvariant() : null;
     }
 
-    private static AppUpdateException BuildCheckFailureException(
-        HttpStatusCode? apiStatus,
-        Exception? apiError,
-        Exception ghError)
+    private static AppUpdateException BuildStatusException(HttpStatusCode status) => status switch
     {
-        bool ghNotFound = ghError is Win32Exception;
-        if (apiStatus is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            if (ghNotFound)
-            {
-                return new AppUpdateException(
-                    "GitHub から更新を確認できませんでした。非公開リポジトリの場合は GitHub CLI（gh）をインストールしてログインしてください。",
-                    ghError);
-            }
-            return new AppUpdateException(
-                $"GitHub API と gh コマンドの両方で更新を確認できませんでした。 {ghError.Message}",
-                ghError);
-        }
+        HttpStatusCode.NotFound => new AppUpdateException("公開されているリリースが見つかりませんでした（HTTP 404）。"),
+        HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests => new AppUpdateException(
+            $"GitHub への問い合わせの回数が上限に達している可能性があります（HTTP {(int)status}）。時間をおいてもう一度お試しください。"),
+        _ => new AppUpdateException($"更新を確認できませんでした（HTTP {(int)status}）。"),
+    };
 
-        if (apiError is not null)
-        {
-            return ghNotFound
-                ? new AppUpdateException($"GitHub へ接続できませんでした。 {apiError.Message}", apiError)
-                : new AppUpdateException($"更新を確認できませんでした。 {apiError.Message} / gh: {ghError.Message}", ghError);
-        }
-
-        string statusText = apiStatus is null ? "" : $"（HTTP {(int)apiStatus}）";
-        return new AppUpdateException($"更新を確認できませんでした{statusText}。 {ghError.Message}", ghError);
-    }
-
-    private static async Task<ExternalCommandResult> RunGhProcessAsync(
-        IReadOnlyList<string> arguments,
-        CancellationToken cancellationToken)
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "gh",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (string arg in arguments) startInfo.ArgumentList.Add(arg);
-
-        using var process = Process.Start(startInfo)
-            ?? throw new Win32Exception("gh プロセスを起動できませんでした。");
-
-        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        Task<string> stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-
-        try
-        {
-            await process.WaitForExitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
-            throw;
-        }
-
-        string stdout = await stdoutTask;
-        string stderr = await stderrTask;
-        return new ExternalCommandResult(process.ExitCode, stdout, stderr);
-    }
-
-    private static void DefaultStartProcess(ProcessStartInfo startInfo)
+    internal static void DefaultStartProcess(ProcessStartInfo startInfo)
     {
         using var process = Process.Start(startInfo);
         if (process is null)
@@ -807,13 +593,6 @@ public sealed class AppUpdateService
         return false;
     }
 
-    private static string ResolveWindowsPowerShellPath()
-    {
-        string systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
-        string fullPath = Path.Combine(systemDir, "WindowsPowerShell", "v1.0", "powershell.exe");
-        return File.Exists(fullPath) ? fullPath : "powershell.exe";
-    }
-
     private static string NormalizeDirectoryPath(string path) =>
         TrimTrailingSlashUnlessRoot(Path.GetFullPath(path));
 
@@ -825,8 +604,6 @@ public sealed class AppUpdateService
             ? full
             : full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
-
-    private static string EscapePowerShellSingleQuoted(string value) => value.Replace("'", "''");
 
     private static void TryDeleteFile(string path)
     {

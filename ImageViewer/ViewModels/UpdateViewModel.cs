@@ -8,7 +8,7 @@ using System.IO;
 namespace ImageViewer.ViewModels;
 
 /// <summary>
-/// GitHub Releases（公開 API および gh コマンドフォールバック）を使ったアプリの更新確認とインストールを管理します。
+/// GitHub Releases の公開 API を使ったアプリの更新確認とインストールを管理します。
 /// </summary>
 public partial class UpdateViewModel : ObservableObject, IDisposable
 {
@@ -17,6 +17,8 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? activeCancellation;
     private AppUpdateCheckResult? latestCheckResult;
     private bool isDisposed;
+    // 同じプロセスのほかのウィンドウと、同時に更新を適用しないための印です。
+    private static int installInProgress;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBusy))]
@@ -60,6 +62,12 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsBannerVisible))]
     private bool isBannerDismissed;
 
+    /// <summary>更新を適用できなかった理由。通知バーと設定画面に、次の更新を始めるまで表示します。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SummaryText))]
+    [NotifyPropertyChangedFor(nameof(IsBannerVisible))]
+    private string failureMessage = "";
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SummaryText))]
     [NotifyPropertyChangedFor(nameof(BannerMessage))]
@@ -90,6 +98,8 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     {
         this.service = service;
         this.openUrl = openUrl;
+        if (service.TakeLastFailure() is { } reason)
+            failureMessage = $"前回の更新を適用できませんでした。 {reason}";
         // 前回の更新で残った一時ファイルがあれば静かに片付けます。
         try { service.CleanupOldDownloads(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -100,12 +110,13 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     public string InstallKindText => InstallKind == AppInstallKind.Installer ? "インストーラー版" : "ポータブル版";
     public bool IsBusy => IsChecking || IsDownloading || IsInstalling;
     public bool CanInstallUpdate => HasUpdate && !IsBusy && !isDisposed;
-    public bool IsBannerVisible => HasUpdate && !IsBannerDismissed;
+    public bool IsBannerVisible => (HasUpdate || FailureMessage.Length > 0) && !IsBannerDismissed;
     public bool HasReleaseUrl => IsAllowedHttpsUrl(LatestReleaseUrl);
 
     public string SummaryText => IsInstalling ? "更新を準備しています…"
         : IsDownloading ? "更新をダウンロードしています…"
         : IsChecking ? "更新を確認しています…"
+        : FailureMessage.Length > 0 ? FailureMessage
         : HasUpdate ? $"新しいバージョン {LatestVersionText} が利用可能です"
         : IsUpToDate ? "最新のバージョンです"
         : $"現在のバージョン: {CurrentVersionText}";
@@ -148,9 +159,8 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
                 HasUpdate = true;
                 IsUpToDate = false;
                 IsBannerDismissed = false;
-                string via = result.LatestRelease.Source == AppUpdateSource.GhCli ? "（gh コマンド経由）" : "";
                 string sizeText = result.TargetAsset is { Size: > 0 } asset ? $"・{FormatSize(asset.Size)}" : "";
-                StatusMessage = $"{result.LatestRelease.Name} を確認しました{via}（{InstallKindText}{sizeText}）。";
+                StatusMessage = $"{result.LatestRelease.Name} を確認しました（{InstallKindText}{sizeText}）。";
             }
             else if (result.LatestRelease is not null && result.LatestRelease.Version > result.CurrentVersion
                 && result.TargetAsset is null)
@@ -167,12 +177,9 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
             {
                 HasUpdate = false;
                 IsUpToDate = true;
+                FailureMessage = "";
                 LatestVersionText = result.LatestRelease?.Version.ToString() ?? "";
-                if (!silentOnFailure)
-                {
-                    string via = result.LatestRelease?.Source == AppUpdateSource.GhCli ? "（gh コマンド経由）" : "";
-                    StatusMessage = $"お使いの{AppInfo.DisplayName} {CurrentVersionText} は最新です{via}。";
-                }
+                if (!silentOnFailure) StatusMessage = $"お使いの{AppInfo.DisplayName} {CurrentVersionText} は最新です。";
             }
         }
         catch (OperationCanceledException)
@@ -197,15 +204,19 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     {
         if (latestCheckResult is not { IsUpdateAvailable: true, LatestRelease: { } release, TargetAsset: { } asset })
             return;
+        if (Interlocked.Exchange(ref installInProgress, 1) != 0)
+        {
+            StatusMessage = FailureMessage = "ほかのウィンドウで更新しています。";
+            return;
+        }
 
         activeCancellation = new CancellationTokenSource();
+        FailureMessage = "";
         IsDownloading = true;
         DownloadProgress = 0;
         IsDownloadIndeterminate = asset.Size <= 0;
         DownloadProgressText = asset.Size > 0 ? $"0.0 / {asset.Size / 1_000_000.0:0.0} MB" : "ダウンロード中…";
-        StatusMessage = release.Source == AppUpdateSource.GhCli
-            ? "gh コマンドで更新ファイルをダウンロードしています…"
-            : "更新ファイルをダウンロードしています…";
+        StatusMessage = "更新ファイルをダウンロードしています…";
 
         try
         {
@@ -237,7 +248,11 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            if (!isDisposed) StatusMessage = $"更新をインストールできませんでした。 {ex.Message}";
+            if (!isDisposed)
+            {
+                StatusMessage = FailureMessage = $"更新をインストールできませんでした。 {ex.Message}";
+                IsBannerDismissed = false;
+            }
         }
         finally
         {
@@ -247,6 +262,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
             IsInstalling = false;
             IsDownloadIndeterminate = false;
             DownloadProgressText = "";
+            Volatile.Write(ref installInProgress, 0);
         }
     }
 

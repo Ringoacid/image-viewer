@@ -1,12 +1,5 @@
 namespace ImageViewer.Helpers.Update;
 
-/// <summary>更新情報の取得またはダウンロードに使った経路。</summary>
-public enum AppUpdateSource
-{
-    GitHubApi,
-    GhCli,
-}
-
 /// <summary>現在実行しているアプリの配布形式。</summary>
 public enum AppInstallKind
 {
@@ -29,8 +22,7 @@ public sealed record AppReleaseInfo(
     string Body,
     string HtmlUrl,
     DateTimeOffset? PublishedAt,
-    IReadOnlyList<AppReleaseAsset> Assets,
-    AppUpdateSource Source);
+    IReadOnlyList<AppReleaseAsset> Assets);
 
 /// <summary>更新確認の結果。</summary>
 public sealed record AppUpdateCheckResult(

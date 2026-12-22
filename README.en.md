@@ -15,7 +15,7 @@ An image viewer for Windows that lets you scrub animated GIF and WebP files with
 - **Animated GIF / WebP**: play and pause, jump anywhere with the seek bar, step one frame forward or back, frame number and time.
 - **Light and fast**: With the resident mode on, an 8000×6000 JPEG you have not opened before appears in about 0.5 seconds (Windows Photos: about 0.9 seconds). Even without the resident mode, an 8000×6000 PNG (about 100 MB) appears in about 0.85 seconds (Photos: about 1.3 seconds). While it waits in the background, the app keeps only a few MB in RAM. Large high-resolution images open at full resolution. See the [benchmark](docs/performance/README.md) (Japanese) for how this was measured.
 - Text recognition (OCR) on your own PC: select and copy text right on the image. Many languages, including Japanese and English.
-- Views 22 formats, including JPEG, PNG, GIF, WebP, TIFF and BMP. Follows the EXIF orientation of photos.
+- Views 21 formats, including JPEG, PNG, GIF, WebP, TIFF and BMP. Follows the EXIF orientation of photos.
 - Previous / next image in the order File Explorer shows them (sorted or grouped), full screen, zoom and pan.
 - Save rotation and flips (JPEG keeps its pixels and only the EXIF orientation changes), move to the Recycle Bin.
 - Light and dark themes.

@@ -1,6 +1,6 @@
 # プライバシーポリシー / Privacy Policy
 
-最終更新日: 2026-12-21 / Last updated: December 21, 2026
+最終更新日: 2026-12-22 / Last updated: December 22, 2026
 
 [English follows the Japanese text.](#english)
 
@@ -22,7 +22,7 @@
    - ModelScope（PP-OCRv6 のモデル）
    - Hugging Face（PaddleOCR-VL-1.6 のモデル）
    - GitHub（llama.cpp）
-2. 更新の確認（GitHub 版だけ）: GitHub Releases に新しいバージョンがあるかを確かめ、利用者が選んだときに更新ファイルをダウンロードします。初期設定では起動時に確かめます。設定の「起動時に更新を確認する」をオフにすると、利用者が「更新を確認」を押したときだけ確かめます。GitHub の公開 API で確かめられない場合は、PC にサインイン済みの GitHub CLI（gh）があれば、それを使います。Microsoft Store 版はこの機能を持たず、更新は Store が届けます。
+2. 更新の確認（GitHub 版だけ）: GitHub Releases に新しいバージョンがあるかを確かめ、利用者が選んだときに更新ファイルをダウンロードします。初期設定では起動時に確かめます。設定の「起動時に更新を確認する」をオフにすると、利用者が「更新を確認」を押したときだけ確かめます。Microsoft Store 版はこの機能を持たず、更新は Store が届けます。
 3. 利用者がリンクを開いたとき: 「リリースを開く」などのリンクは既定のブラウザーで開きます。
 
 これらの通信ではほかのアプリと同じように、接続先のサーバーに IP アドレスと、アプリの名前とバージョン（例: `ImageViewer/1.8.0`）が伝わります。接続先での情報の扱いはそれぞれの運営者のプライバシーポリシーに従います。
@@ -55,7 +55,7 @@ The app connects to the internet only in the following cases.
    - ModelScope (PP-OCRv6 models)
    - Hugging Face (PaddleOCR-VL-1.6 model)
    - GitHub (llama.cpp)
-2. **Checking for updates (GitHub edition only)**: The app checks GitHub Releases for a newer version and downloads the update when you choose to install it. By default it checks at startup. If you turn off "Check for updates at startup", it checks only when you click "Check for updates". If the public GitHub API cannot be reached, the app uses the GitHub CLI (gh) if it is installed and signed in on your PC. The Microsoft Store edition does not have this feature; the Store delivers its updates.
+2. **Checking for updates (GitHub edition only)**: The app checks GitHub Releases for a newer version and downloads the update when you choose to install it. By default it checks at startup. If you turn off "Check for updates at startup", it checks only when you click "Check for updates". The Microsoft Store edition does not have this feature; the Store delivers its updates.
 3. **When you open a link**: Links such as "Open release" open in your default browser.
 
 As with any app, these connections reveal your IP address and the app name and version (for example, `ImageViewer/1.8.0`) to the server. Each server operator handles that information under its own privacy policy.

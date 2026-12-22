@@ -295,7 +295,7 @@
                     <StackPanel Style="{StaticResource SectionHeaderRow}">
                         <TextBlock Text="アプリの更新" Style="{StaticResource SectionHeader}" Margin="0" />
                         <ContentControl x:Name="UpdateHelpBadge" Style="{StaticResource HelpBadge}"
-                                        ToolTip="GitHub Releases から最新バージョンを確認してインストールします。公開 API で取得できない場合（非公開リポジトリなど）は、ログイン済みの GitHub CLI（gh）を使って確認・ダウンロードします。更新を適用するとアプリが自動で再起動します。" />
+                                        ToolTip="GitHub Releases から最新バージョンを確認してインストールします。更新を適用するとアプリが自動で再起動します。" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <CheckBox x:Name="CheckUpdatesOnStartupCheckBox" Content="起動時に更新を確認する"

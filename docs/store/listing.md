@@ -34,7 +34,7 @@ Partner Center の「ストア登録情報」に貼る文の下書きです。�
 - ダブルクリックしてすぐ表示。常駐中は 8000×6000 の JPEG を約 0.5 秒で表示
 - 常駐して待っている間の RAM は数 MB。高画質の大きな画像も元の解像度で表示
 - 画像の中の文字を PC の中で読み取り、画像の上で選んでコピー（日本語対応）
-- JPEG、PNG、GIF、WebP、TIFF、BMP など 22 形式に対応
+- JPEG、PNG、GIF、WebP、TIFF、BMP など 21 形式に対応
 - エクスプローラーの並び順で前後の画像へ切り替え
 - フルスクリーン表示、拡大・縮小、ドラッグでの移動
 - 回転・反転を画像に保存（JPEG は画質を落とさず向きだけ書き換え）
@@ -80,7 +80,7 @@ Scrub animated GIF / WebP with a seek bar, pause, and step frame by frame. A lig
 - Opens images the moment you double-click them; an 8000×6000 JPEG in about 0.5 s with the resident mode on
 - Uses only a few MB of RAM while waiting in the background; shows large images at full resolution
 - On-device text recognition; select and copy text right on the image
-- Opens 22 formats, including JPEG, PNG, GIF, WebP, TIFF and BMP
+- Opens 21 formats, including JPEG, PNG, GIF, WebP, TIFF and BMP
 - Previous / next image in File Explorer's order
 - Full screen, zoom and pan
 - Save rotation and flips (JPEG orientation is changed without re-encoding)

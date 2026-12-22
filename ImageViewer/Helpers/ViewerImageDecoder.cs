@@ -12,6 +12,7 @@ namespace ImageViewer.Helpers;
 /// <summary>GIF/WebP の表示時間を読み、使用するフレームをメモリの上限内で合成します。</summary>
 public static class ViewerImageDecoder
 {
+    private const byte GifTrailer = 0x3B;
     private const int MaximumFrames = 10_000;
     private const long MaximumCanvasBytes = 64L * 1024 * 1024;
     private const long EagerDecodeBytes = 32L * 1024 * 1024;
@@ -26,6 +27,7 @@ public static class ViewerImageDecoder
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         Span<byte> signature = stackalloc byte[12];
         AnimationMetadata? metadata = null;
+        bool gifTrailerIsMissing = false;
         if (stream.Length >= signature.Length)
         {
             stream.ReadExactly(signature);
@@ -33,7 +35,7 @@ public static class ViewerImageDecoder
             {
                 CheckEncodedSize(stream.Length);
                 stream.Position = 0;
-                try { metadata = ReadGifMetadata(stream); }
+                try { metadata = ReadGifMetadata(stream, out gifTrailerIsMissing); }
                 catch (EndOfStreamException) { throw InvalidAnimation(); }
             }
             else if (signature[..4].SequenceEqual("RIFF"u8) && signature[8..12].SequenceEqual("WEBP"u8))
@@ -53,7 +55,7 @@ public static class ViewerImageDecoder
         {
             stream.Position = 0;
             // 圧縮データだけをコピーし、再生中に元ファイルをロックし続けないようにします。
-            data = SKData.Create(stream) ?? throw InvalidAnimation();
+            data = (gifTrailerIsMissing ? SKData.CreateCopy(ReadWithGifTrailer(stream)) : SKData.Create(stream)) ?? throw InvalidAnimation();
             frames = new SkiaAnimationFrames(data, metadata);
             data = null; // 所有権をフレームコレクションへ移します。
             _ = frames[0]; // 初回読み込みのエラーは、ファイルを開く段階で報告します。
@@ -80,14 +82,97 @@ public static class ViewerImageDecoder
         return DecodeStatic(path, shareFile: true);
     }
 
+    /// <summary>空きメモリを確かめずに読み込む大きさ。ここまでは、これまでどおり必ず読み込みます。</summary>
+    private const long AlwaysAllowedBytes = 1L << 30;
+
+    /// <summary>
+    /// ページファイルも使ってよい大きさ。2 億画素の写真は、色の深さが 8 bit で約 1.1 GB、16 bit でも約 2.2 GB です。
+    /// これより大きい画像は、PC 全体が遅くならないよう、物理メモリに収まるときだけ読み込みます。
+    /// </summary>
+    private const long PageFileAllowedBytes = 4L << 30;
+
+    /// <summary>使えるメモリ（バイト）を調べる処理。物理メモリと、ページファイルを含む量です。検証では差し替えます。</summary>
+    internal static Func<(long Physical, long WithPageFile)> GetAvailableMemory { get; set; } = ReadAvailableMemory;
+
+    /// <summary>
+    /// 小さなファイルでも、展開すると数 GB になる画像があります。ヘッダーの大きさと色の数から必要なメモリを見積もり、
+    /// 空きメモリに収まらない画像は、展開する前に断ります。大きさを読み取れない形式は、デコーダーの上限に任せます。
+    /// </summary>
+    private static void CheckRequiredMemory(string path)
+    {
+        double required;
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            if (ImageHeader.Read(stream) is not { } header) return;
+            required = (double)header.Width * header.Height * header.DecodingBytesPerPixel;
+        }
+        if (required <= AlwaysAllowedBytes) return;
+        var (physical, withPageFile) = GetAvailableMemory();
+        if (required <= (required <= PageFileAllowedBytes ? Math.Max(physical, withPageFile) : physical)) return;
+        throw new IOException($"画像が大きすぎます。表示には約 {required / (1L << 30):0.0} GB の空きメモリが必要です。");
+    }
+
+    private static (long Physical, long WithPageFile) ReadAvailableMemory()
+    {
+        var status = new MemoryStatus { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatus>() };
+        // 調べられないときは、これまでどおり読み込みます。
+        return GlobalMemoryStatusEx(ref status)
+            ? ((long)Math.Min(status.AvailablePhysical, long.MaxValue), (long)Math.Min(status.AvailablePageFile, long.MaxValue))
+            : (long.MaxValue, long.MaxValue);
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Length, MemoryLoad;
+        public ulong TotalPhysical, AvailablePhysical, TotalPageFile, AvailablePageFile, TotalVirtual, AvailableVirtual, AvailableExtendedVirtual;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
     private static DecodedViewerImage DecodeStatic(string path, bool shareFile = false)
     {
+        CheckRequiredMemory(path);
         if (TryDecodeEightBitPng(path, shareFile, out var png))
             return new DecodedViewerImage([png!], [TimeSpan.FromMilliseconds(100)]);
 
-        using var mat = shareFile ? OpenCvWpfHelper.LoadSharedImage(path) : OpenCvWpfHelper.LoadImage(path);
+        using var loaded = shareFile ? OpenCvWpfHelper.LoadSharedImage(path) : OpenCvWpfHelper.LoadImage(path);
+        using var repaired = loaded.Empty() ? DecodeGifWithoutTrailer(path) : null;
+        var mat = repaired ?? loaded;
         if (mat.Empty()) throw new IOException($"「{Path.GetFileName(path)}」の画像形式を読み込めません。");
         return new DecodedViewerImage([OpenCvWpfHelper.ToBitmapSource(mat)], [TimeSpan.FromMilliseconds(100)]);
+    }
+
+    /// <summary>
+    /// 終わりの印（トレーラー）がない GIF を読みます。フレームのデータがそろっていれば、印を補うだけで表示できます。
+    /// GIF でないときや、データが途中で切れているときは null を返します。
+    /// </summary>
+    private static OpenCvSharp.Mat? DecodeGifWithoutTrailer(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        Span<byte> signature = stackalloc byte[6];
+        if (stream.Length is < 13 or > MaximumEncodedBytes) return null;
+        stream.ReadExactly(signature);
+        if (!signature.SequenceEqual("GIF87a"u8) && !signature.SequenceEqual("GIF89a"u8)) return null;
+        stream.Position = 0;
+        try
+        {
+            _ = ReadGifMetadata(stream, out bool trailerIsMissing);
+            if (!trailerIsMissing) return null;
+        }
+        catch (IOException) { return null; }
+        return OpenCvSharp.Cv2.ImDecode(ReadWithGifTrailer(stream), OpenCvSharp.ImreadModes.Unchanged);
+    }
+
+    private static byte[] ReadWithGifTrailer(Stream stream)
+    {
+        byte[] data = new byte[checked((int)stream.Length + 1)];
+        stream.Position = 0;
+        stream.ReadExactly(data, 0, data.Length - 1);
+        data[^1] = GifTrailer;
+        return data;
     }
 
     private static bool TryDecodeEightBitPng(string path, bool shareFile, out BitmapSource? image)
@@ -139,8 +224,10 @@ public static class ViewerImageDecoder
         }
     }
 
-    private static AnimationMetadata ReadGifMetadata(Stream stream)
+    /// <param name="trailerIsMissing">最後のフレームまで読めて、終わりの印だけがないとき true。</param>
+    private static AnimationMetadata ReadGifMetadata(Stream stream, out bool trailerIsMissing)
     {
+        trailerIsMissing = false;
         using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: true);
         Skip(stream, 6);
         int width = reader.ReadUInt16(), height = reader.ReadUInt16();
@@ -154,7 +241,7 @@ public static class ViewerImageDecoder
         {
             switch (reader.ReadByte())
             {
-                case 0x3B: // Trailer
+                case GifTrailer:
                     if (metadata.Durations.Count == 0) throw InvalidAnimation();
                     return metadata;
                 case 0x21: // Extension
@@ -206,7 +293,10 @@ public static class ViewerImageDecoder
                     throw InvalidAnimation();
             }
         }
-        throw InvalidAnimation();
+        // 多くのブラウザーと同じく、フレームがそろっていて終わりの印だけがない GIF も表示します。
+        if (metadata.Durations.Count == 0) throw InvalidAnimation();
+        trailerIsMissing = true;
+        return metadata;
     }
 
     private static AnimationMetadata? ReadWebPMetadata(Stream stream)
@@ -316,7 +406,8 @@ public static class ViewerImageDecoder
         {
             int count = Durations.Count + 1;
             long canvasBytes = (long)Width * Height * 4;
-            if (count > MaximumFrames || canvasBytes > MaximumCanvasBytes)
+            // 1 フレームだけの画像は、アニメーションではなく静止画として読み込むため、この上限を適用しません。
+            if (count > MaximumFrames || (count > 1 && canvasBytes > MaximumCanvasBytes))
                 throw new IOException("アニメーション画像が大きすぎます（上限 10,000 フレーム、1 フレーム 64 MB）。先頭フレームのみの表示で開いてください。");
             Durations.Add(TimeSpan.FromMilliseconds(durationMilliseconds <= 0 ? 100 : Math.Max(10, durationMilliseconds)));
         }
@@ -329,7 +420,9 @@ public static class ViewerImageDecoder
         private readonly object decodeGate = new();
         private readonly SKData data;
         private readonly SKCodec codec;
-        private readonly SKBitmap canvas;
+        private SKBitmap canvas;
+        // 「前に戻す」フレームを描く前のキャンバスの控え。そのようなフレームがあるときだけ確保します。
+        private SKBitmap? savedCanvas;
         private readonly SKImageInfo imageInfo;
         private readonly SKCodecFrameInfo[] frameInfo;
         private readonly long canvasBytes;
@@ -337,6 +430,7 @@ public static class ViewerImageDecoder
         private readonly Dictionary<int, CachedFrame> cache = [];
         private readonly LinkedList<int> recentlyUsed = new();
         private int canvasFrameIndex = -1;
+        private int savedFrameIndex = -1;
         private bool disposed;
 
         public int Count => frameInfo.Length;
@@ -374,24 +468,7 @@ public static class ViewerImageDecoder
                 lock (decodeGate)
                 {
                     if (TryGetCachedFrame(index, out cached)) return cached!;
-                    int prior = canvasFrameIndex;
-                    int required = frameInfo[index].RequiredFrame;
-                    bool canReuseCanvas = required >= 0 && prior >= required && prior < index
-                        && frameInfo[prior].DisposalMethod != SKCodecAnimationDisposalMethod.RestorePrevious;
-                    if (!canReuseCanvas)
-                    {
-                        prior = -1;
-                        canvas.Erase(SKColors.Transparent);
-                    }
-                    // PriorFrame=-1 は、必要な差分と disposal の再構成を Skia に任せます。
-                    var result = codec.GetPixels(imageInfo, canvas.GetPixels(), canvas.RowBytes,
-                        new SKCodecOptions(index, prior));
-                    if (result != SKCodecResult.Success)
-                    {
-                        canvasFrameIndex = -1;
-                        throw new IOException($"アニメーションの {index + 1} フレーム目を読み込めませんでした。 {result}");
-                    }
-                    canvasFrameIndex = index;
+                    ComposeFrame(index);
                     var image = BitmapSource.Create(imageInfo.Width, imageInfo.Height, 96, 96,
                         PixelFormats.Pbgra32, null, canvas.GetPixels(), checked(canvas.RowBytes * imageInfo.Height), canvas.RowBytes);
                     image.Freeze();
@@ -409,6 +486,65 @@ public static class ViewerImageDecoder
                     return image;
                 }
             }
+        }
+
+        /// <summary>
+        /// 指定したフレームを作業用のキャンバスに合成します。差分のもとになるフレームを、キャンバスに残っている続きから、
+        /// または単独で描けるフレームから、古い順に 1 つずつ描きます。
+        /// もとのフレームの再構成を Skia に任せると、差分の数だけ呼び出しが入れ子になるため、ここで順に指定します。
+        /// </summary>
+        private void ComposeFrame(int index)
+        {
+            var chain = new Stack<int>();
+            int prior = -1;
+            for (int frame = index; ; )
+            {
+                chain.Push(frame);
+                int required = frameInfo[frame].RequiredFrame;
+                if (required < 0) break;
+                bool canUseCanvas = canvasFrameIndex >= required && canvasFrameIndex < frame && !RestoresPrevious(canvasFrameIndex);
+                if (savedFrameIndex >= required && savedFrameIndex < frame && (!canUseCanvas || savedFrameIndex > canvasFrameIndex))
+                {
+                    // 「前に戻す」フレームの次は、そのフレームを描く前の状態から続けます。
+                    (canvas, savedCanvas) = (savedCanvas!, canvas);
+                    canvasFrameIndex = savedFrameIndex;
+                    savedFrameIndex = -1;
+                    canUseCanvas = true;
+                }
+                if (canUseCanvas)
+                {
+                    prior = canvasFrameIndex;
+                    break;
+                }
+                // もとのフレームは必ず前にあります。壊れたデータで終わらなくならないよう確かめます。
+                if (required >= frame) throw InvalidAnimation();
+                frame = required;
+            }
+            canvasFrameIndex = -1; // 失敗したときは、途中のキャンバスを使いません。
+            if (prior < 0) canvas.Erase(SKColors.Transparent);
+            while (chain.TryPop(out int frame))
+            {
+                // 画像を閉じた後は、長い合成を続けません。
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed), this);
+                if (prior >= 0 && RestoresPrevious(frame)) SaveCanvas(prior);
+                var result = codec.GetPixels(imageInfo, canvas.GetPixels(), canvas.RowBytes, new SKCodecOptions(frame, prior));
+                if (result != SKCodecResult.Success)
+                    throw new IOException($"アニメーションの {frame + 1} フレーム目を読み込めませんでした。 {result}");
+                prior = frame;
+            }
+            canvasFrameIndex = index;
+        }
+
+        private bool RestoresPrevious(int frame) => frameInfo[frame].DisposalMethod == SKCodecAnimationDisposalMethod.RestorePrevious;
+
+        private void SaveCanvas(int frame)
+        {
+            savedFrameIndex = -1;
+            savedCanvas ??= new SKBitmap(imageInfo);
+            // 控えを確保できないときは、これまでどおり、もとのフレームから合成し直します。
+            if (savedCanvas.GetPixels() == IntPtr.Zero) return;
+            canvas.GetPixelSpan().CopyTo(savedCanvas.GetPixelSpan());
+            savedFrameIndex = frame;
         }
 
         public bool TryGetCachedFrame(int index, out BitmapSource? frame)
@@ -448,6 +584,7 @@ public static class ViewerImageDecoder
             lock (decodeGate)
             {
                 canvas.Dispose();
+                savedCanvas?.Dispose();
                 codec.Dispose();
                 data.Dispose();
             }

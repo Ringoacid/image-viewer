@@ -85,6 +85,30 @@ internal static partial class FileActionChecks
             if (profiles is not null) Check(frame.ColorContexts?.Count == 1, $"TIFF {change}: the color profile is kept");
         }
 
+        // 向きの記録がある TIFF は、表示している見た目のとおりに保存します。画素を並べ替え、向きは 1 にします。
+        foreach (var depth in new[] { PixelFormats.Bgr24, PixelFormats.Rgb48, PixelFormats.Gray8 })
+            for (ushort recorded = 1; recorded <= 8; recorded++)
+            {
+                var orientedMetadata = metadata.Clone();
+                orientedMetadata.SetQuery("/ifd/{ushort=274}", recorded);
+                byte[] oriented = Encode(new TiffBitmapEncoder { Compression = TiffCompressOption.Lzw },
+                    BitmapFrame.Create(new FormatConvertedBitmap(ToBitmap(raw), depth, null, 0), null, orientedMetadata, null));
+                string orientedPath = fixture.Write("向きつき.tif", oriented);
+                using var shown = ViewerImageDecoder.Decode(orientedPath);
+                foreach (var change in SampleChanges)
+                {
+                    string label = $"TIFF {depth} with orientation {recorded}, {change}";
+                    File.WriteAllBytes(orientedPath, oriented);
+                    Check(ImageFileOrientation.Apply(orientedPath, change) == OrientationSaveResult.Saved, $"{label}: saved with metadata");
+                    using var reopened = ViewerImageDecoder.Decode(orientedPath);
+                    CheckPixels(Pixels(reopened.Frames[0]), Reference(Pixels(shown.Frames[0]), change), $"{label}: the reopened image matches the display");
+                    var frame = BitmapDecoder.Create(new MemoryStream(File.ReadAllBytes(orientedPath)), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                    var saved = (BitmapMetadata)frame.Metadata;
+                    Check(Convert.ToInt32(saved.GetQuery("/ifd/{ushort=274}")) == 1, $"{label}: the recorded orientation is reset");
+                    Check(Convert.ToInt32(saved.GetQuery("/ifd/exif/{ushort=40962}")) == frame.PixelWidth, $"{label}: the EXIF pixel size matches the stored pixels");
+                }
+            }
+
         // 写せたかどうかの判断：説明のない TIFF と比べると、失われる項目として検出します。
         var withoutDescription = (BitmapMetadata)metadata.Clone();
         withoutDescription.RemoveQuery("/ifd/{ushort=270}");
@@ -728,7 +752,7 @@ internal static partial class FileActionChecks
         {
             (".pgm", MatType.CV_16UC1), (".ppm", MatType.CV_8UC3), (".pbm", MatType.CV_8UC1), (".pnm", MatType.CV_8UC3), (".pxm", MatType.CV_8UC1),
             (".ras", MatType.CV_8UC3), (".sr", MatType.CV_8UC3), (".pfm", MatType.CV_32FC3), (".hdr", MatType.CV_32FC3), (".pic", MatType.CV_32FC3),
-            (".jp2", MatType.CV_8UC3), (".exr", MatType.CV_32FC3),
+            (".jp2", MatType.CV_8UC3),
         };
         var report = new List<string>();
         foreach (var (extension, type) in cases)
@@ -773,6 +797,8 @@ internal static partial class FileActionChecks
             report.Add($"{extension}: largest difference {largest}");
             Check(largest == 0, $"{extension}: pixels are rotated without loss (largest difference {largest})");
         }
+        // JPEG 2000 は、書き出しにだけ対応していません。
+        Check(!report.Any(line => line.Contains("not available", StringComparison.Ordinal) && !line.StartsWith(".jp2:", StringComparison.Ordinal)), $"every listed format can be read and written: {string.Join("; ", report)}");
         Console.WriteLine("  " + string.Join("; ", report));
     }
 

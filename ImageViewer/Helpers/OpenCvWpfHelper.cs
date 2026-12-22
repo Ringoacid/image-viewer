@@ -52,9 +52,15 @@ public static class OpenCvWpfHelper
         if (string.IsNullOrEmpty(filePath))
             throw new ArgumentNullException(nameof(filePath));
 
-        ImreadModes mode = GetReadMode(filePath);
+        ImreadModes mode = GetReadMode(ReadSignature(filePath));
         string shortPath = GetShortPath(filePath);
-        Mat mat = Cv2.ImRead(shortPath, mode);
+        Mat? mat = null;
+        try { mat = Cv2.ImRead(shortPath, mode); }
+        catch (ArgumentException)
+        {
+            // Windows の文字コード（日本語環境では CP932）にない文字を含むパスは、OpenCV に渡せません。
+            // 8.3 形式の名前がないドライブでは、ショートパスにもその文字が残ります。
+        }
         if (mat == null || mat.Empty())
         {
             mat?.Dispose();
@@ -72,20 +78,23 @@ public static class OpenCvWpfHelper
         byte[] encoded = new byte[checked((int)stream.Length)];
         stream.ReadExactly(encoded);
         stream.Dispose();
-        return Cv2.ImDecode(encoded, GetReadMode(filePath));
+        return Cv2.ImDecode(encoded, GetReadMode(encoded));
     }
 
     /// <summary>
     /// OpenCVはUnchangedで読むとEXIFの回転情報を無視し、それ以外のモードではアルファチャンネルを読み込みません。
     /// そのため、アルファチャンネルを持たないJPEGだけを、回転を適用するモードで読みます。
     /// </summary>
-    internal static ImreadModes GetReadMode(string filePath)
+    /// <param name="data">画像データの先頭。拡張子が実際の形式と違うことがあるため、中身で判断します。</param>
+    internal static ImreadModes GetReadMode(ReadOnlySpan<byte> data) =>
+        data.Length >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF
+            ? ImreadModes.AnyColor | ImreadModes.AnyDepth : ImreadModes.Unchanged;
+
+    private static byte[] ReadSignature(string filePath)
     {
-        string extension = Path.GetExtension(filePath);
-        bool isJpeg = extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".jpe", StringComparison.OrdinalIgnoreCase);
-        return isJpeg ? ImreadModes.AnyColor | ImreadModes.AnyDepth : ImreadModes.Unchanged;
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        byte[] signature = new byte[3];
+        return signature[..stream.ReadAtLeast(signature, signature.Length, throwOnEndOfStream: false)];
     }
 
     /// <summary>

@@ -10,7 +10,7 @@ public static class DirectoryImageCatalog
     {
         ".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".dib", ".gif", ".tiff", ".tif",
         ".webp", ".jp2", ".pbm", ".pgm", ".ppm", ".pxm", ".pnm", ".pfm", ".sr",
-        ".ras", ".exr", ".hdr", ".pic"
+        ".ras", ".hdr", ".pic"
     });
     private static readonly HashSet<string> ExtensionSet = new(Extensions, StringComparer.OrdinalIgnoreCase);
     public static bool IsSupported(string path) => ExtensionSet.Contains(Path.GetExtension(path));

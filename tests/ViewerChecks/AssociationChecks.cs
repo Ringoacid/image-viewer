@@ -46,7 +46,7 @@ internal static class AssociationChecks
     {
         Require(AssociationCommandLine.TryParse([.. Command(" .JPG , .png "), "--automate-settings"], out var request, out _), "Valid selection failed.");
         Require(request!.Extensions.SequenceEqual([".jpg", ".png"]) && request.AutomateSettings, "Selection or opt-in flag was changed.");
-        Require(AssociationCommandLine.TryParse(Command(".exr"), out request, out _) && !request!.AutomateSettings,
+        Require(AssociationCommandLine.TryParse(Command(".hdr"), out request, out _) && !request!.AutomateSettings,
             "Settings automation must require its explicit flag.");
     }
 

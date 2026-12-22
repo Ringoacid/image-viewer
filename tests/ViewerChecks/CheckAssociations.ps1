@@ -52,7 +52,7 @@ Assert-True ($extensions.Count -gt 0) 'No supported extensions found.'
 Assert-True (@($extensions | Sort-Object -Unique).Count -eq $extensions.Count) 'Duplicate supported extensions.'
 Assert-True ($installer -match '(?m)^PrivilegesRequired=lowest\s*$') 'Installation must remain per-user without elevation.'
 Assert-True ($installer -match '(?m)^ChangesAssociations=yes\s*$') 'Windows Shell must be notified when associations change.'
-Assert-True ($installer -match '#define\s+MyAppVersion\s+"1\.9\.0\.0"') 'Installer version must be 1.9.0.0.'
+Assert-True ($installer -match '#define\s+MyAppVersion\s+"1\.9\.1\.0"') 'Installer version must be 1.9.1.0.'
 
 $privateKeys = @(
     'Software\Classes\ImageViewer.Image',
@@ -138,5 +138,13 @@ Assert-True ($installer.Contains('--set-default-associations "') -and $installer
 Assert-True ($installer.Contains('--automate-settings')) 'Setup must request the approved Settings fallback.'
 Assert-True ($installer.Contains('ewWaitUntilTerminated, ExitCode')) 'Setup must wait for association results.'
 Assert-True ($installer.Contains('AssociationFailures := ExitCode <> 0;')) 'Setup must surface failures returned by the helper.'
+
+Assert-True ($installer -match "RegDeleteValue\(HKCU, 'Software\\Classes\\\.exr\\OpenWithProgids', 'ImageViewer\.Image'\)") 'Upgrades must remove the unsupported .exr registration.'
+Assert-True ($installer -notmatch 'RegDeleteKey') 'Setup must not remove shared registry keys.'
+
+$trayIcon = Get-Content -LiteralPath (Join-Path $repositoryPath 'ImageViewer\Helpers\Resident\TrayIcon.cs') -Raw -Encoding UTF8
+Assert-True ($trayIcon.Contains('new HwndSourceParameters(AppEdition.IsStore ? "ImageViewer.Store.Tray" : "ImageViewerTray")') -and $trayIcon.Contains('message == WM_CLOSE')) 'The resident window must close the app on WM_CLOSE.'
+Assert-True ($installer.Contains("FindWindowByWindowName('ImageViewerTray')") -and $installer -match 'CurUninstallStep = usUninstall then CloseResidentApp') 'Uninstall must close the resident app before removing files.'
+Assert-True ($installer.Contains("CompareText(GetWindowExecutable(Window), ExpandConstant('{app}\ImageViewer.exe')) <> 0 then Exit;")) 'Uninstall must not close a resident app in another folder.'
 
 Write-Host "PASS: $script:checks association checks, $($extensions.Count) supported extensions. No registry changes were made."

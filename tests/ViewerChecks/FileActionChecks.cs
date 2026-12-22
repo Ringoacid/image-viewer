@@ -40,6 +40,7 @@ internal static partial class FileActionChecks
         yield return Case("GIF rotation keeps palette indices, frames, and extensions", GifAsync);
         yield return Case("APNG rotation keeps every frame, depth, and palette", ApngAsync);
         yield return Case("formats without metadata support are saved only when allowed", OpenCvFormatsAsync);
+        yield return Case("a replacement that fails halfway never loses the image", InterruptedReplaceAsync);
         yield return Case("automatic saving coalesces rotations and finishes on close", SaveLoopAsync);
         yield return Case("deleting moves to the next image and handles every outcome", DeleteAsync);
         yield return Case("keys, context menu, toolbar, and settings expose file actions", UiAsync);
@@ -171,6 +172,17 @@ internal static partial class FileActionChecks
             }
         }
 
+        // 拡張子が違う JPEG も、保存した向きで表示します。
+        foreach (string name in new[] { "中身は JPEG.png", "中身は JPEG.bmp" })
+        {
+            string disguised = fixture.Write(name, jfif);
+            ImageFileOrientation.Apply(disguised, ImageOrientation.Identity.RotateClockwise());
+            using var decoded = ViewerImageDecoder.Decode(disguised);
+            using var prefetched = ViewerImageDecoder.DecodeForPrefetch(disguised);
+            foreach (var image in new[] { decoded, prefetched })
+                CheckQuadrants(image.Frames[0], ApplyReference(quadrants, ImageOrientation.Identity.RotateClockwise()), true, $"{name}: the saved orientation is displayed");
+        }
+
         string broken = Path.Combine(fixture.ImageDirectory, "broken.jpg");
         byte[] brokenBytes = [0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x40, 0x01];
         File.WriteAllBytes(broken, brokenBytes);
@@ -268,6 +280,27 @@ internal static partial class FileActionChecks
         ImageFileOrientation.Apply(bmpPath, ImageOrientation.Identity.RotateCounterclockwise());
         CheckPixels(Pixels(DecodeWic(File.ReadAllBytes(bmpPath))), RotateCounterclockwise(bmpBefore), "BMP pixels and alpha are rotated exactly");
 
+        // Windows のデコーダーが透明度を読まない 32 ビットの BMP でも、4 バイト目を含む画素の値と、ヘッダーの残りをそのまま保ちます。
+        foreach (int headerSize in new[] { 40, 108, 124 })
+            foreach (bool bottomUp in new[] { true, false })
+                foreach (var change in new[] { ImageOrientation.Identity.RotateClockwise(), ImageOrientation.Identity.FlipHorizontal().RotateCounterclockwise(),
+                    ImageOrientation.Identity.FlipVertical() })
+                {
+                    string label = $"BMP header {headerSize}, bottom-up {bottomUp}, {change}";
+                    var raw = Pixels(rgba);
+                    byte[] bmp = AlphaBmp(raw, headerSize, bottomUp);
+                    File.WriteAllBytes(bmpPath, bmp);
+                    ImageFileOrientation.Apply(bmpPath, change);
+                    byte[] actual = File.ReadAllBytes(bmpPath), expected = AlphaBmp(Reference(raw, change), headerSize, bottomUp, change.SwapsDimensions);
+                    Check(actual.AsSpan().SequenceEqual(expected), $"{label}: every byte including alpha is kept");
+                }
+        byte[] shortAlpha = AlphaBmp(Pixels(rgba), 108, bottomUp: true);
+        shortAlpha[14 + 14] = 16;
+        File.WriteAllBytes(bmpPath, shortAlpha);
+        await ExpectAsync<OrientationSaveSkippedException>(() => ImageFileOrientation.Apply(bmpPath, ImageOrientation.Identity.RotateClockwise()),
+            "a 16-bit BMP with alpha");
+        Check(File.ReadAllBytes(bmpPath).SequenceEqual(shortAlpha), "a skipped BMP is unchanged");
+
         // 保存中の置換で、ファイルの作成日時を引き継ぎます。
         string pngPath = Path.Combine(fixture.ImageDirectory, "作成日時.png");
         File.WriteAllBytes(pngPath, png);
@@ -276,6 +309,84 @@ internal static partial class FileActionChecks
         ImageFileOrientation.Apply(pngPath, ImageOrientation.Identity.RotateClockwise());
         Check(File.GetCreationTimeUtc(pngPath) == created, "replacing the file keeps its creation time");
         CheckPixels(Pixels(DecodeWic(File.ReadAllBytes(pngPath))), RotateClockwise(before), "the saved PNG file is rotated");
+    }
+
+    /// <summary>透明度のビットを記録した 32 ビットの BMP を組み立てます。</summary>
+    private static byte[] AlphaBmp(uint[,] pixels, int headerSize, bool bottomUp, bool swapResolution = false)
+    {
+        int height = pixels.GetLength(0), width = pixels.GetLength(1), offset = 14 + headerSize + 6;
+        byte[] bmp = new byte[offset + 4 * width * height + 3];
+        "BM"u8.CopyTo(bmp);
+        void Write32(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(at), value);
+        Write32(2, (uint)bmp.Length);
+        Write32(10, (uint)offset);
+        Write32(14, (uint)headerSize);
+        Write32(18, (uint)width);
+        Write32(22, (uint)(bottomUp ? height : -height));
+        bmp[26] = 1;
+        bmp[28] = 32;
+        Write32(30, headerSize == 40 ? 0u : 3u);
+        Write32(34, (uint)(4 * width * height));
+        Write32(38, swapResolution ? 7000u : 3000u);
+        Write32(42, swapResolution ? 3000u : 7000u);
+        if (headerSize > 40)
+        {
+            Write32(54, 0x00FF0000);
+            Write32(58, 0x0000FF00);
+            Write32(62, 0x000000FF);
+            Write32(66, 0xFF000000);
+        }
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                Write32(offset + 4 * ((bottomUp ? height - 1 - y : y) * width + x), pixels[y, x]);
+        bmp[^1] = 0x5A; // 画素の後ろのデータも残します。
+        return bmp;
+    }
+
+    private static async Task InterruptedReplaceAsync(FileFixture fixture)
+    {
+        byte[] original = EncodeQuadrantJpeg();
+        string path = fixture.Write("途中で失敗.jpg", original);
+        string[] Leftovers() => Directory.GetFiles(fixture.ImageDirectory).Where(file => file != path).ToArray();
+        void Rotate() => ImageFileOrientation.Apply(path, ImageOrientation.Identity.RotateClockwise());
+        var replace = ImageFileOrientation.ReplaceFile;
+        try
+        {
+            // Windows の置換は、元のファイルを退避した後に失敗すると、元の場所に何も残しません（ERROR_UNABLE_TO_MOVE_REPLACEMENT_2）。
+            ImageFileOrientation.ReplaceFile = (source, destination, backup) =>
+            {
+                File.Move(destination, backup);
+                throw new IOException("moved the original away");
+            };
+            await ExpectAsync<IOException>(Rotate, "a replacement that moved the original away");
+            Check(File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(original), "the original image is restored");
+            Check(Leftovers().Length == 0, "nothing else remains after restoring");
+
+            // 元のファイルが消え、退避もされなかったときは、新しい内容を残します。
+            ImageFileOrientation.ReplaceFile = (_, destination, _) =>
+            {
+                File.Delete(destination);
+                throw new IOException("removed the original");
+            };
+            await ExpectAsync<IOException>(Rotate, "a replacement that removed the original");
+            Check(File.Exists(path) && ImageFileOrientation.ReadJpegOrientation(File.ReadAllBytes(path)) == 6, "the new image is kept");
+            Check(Leftovers().Length == 0, "nothing else remains after keeping the new image");
+
+            // 元の名前を別のものが使っていて戻せないときも、内容を消さず、場所を知らせます。
+            File.WriteAllBytes(path, original);
+            ImageFileOrientation.ReplaceFile = (_, destination, backup) =>
+            {
+                File.Move(destination, backup);
+                Directory.CreateDirectory(destination);
+                throw new IOException("the name is taken");
+            };
+            string message = "";
+            try { Rotate(); }
+            catch (IOException ex) { message = ex.Message; }
+            string kept = Leftovers().Single(file => file.EndsWith(".bak", StringComparison.Ordinal));
+            Check(message.Contains(kept, StringComparison.Ordinal) && File.ReadAllBytes(kept).SequenceEqual(original), $"the remaining copy is reported: {message}");
+        }
+        finally { ImageFileOrientation.ReplaceFile = replace; }
     }
 
     private static async Task SaveLoopAsync(FileFixture fixture)
@@ -364,6 +475,47 @@ internal static partial class FileActionChecks
         closing.Close();
         var expected = ImageOrientation.FromExif(8).RotateClockwise().RotateClockwise().FlipVertical();
         Check(ImageFileOrientation.ReadJpegOrientation(File.ReadAllBytes(jpeg)) == expected.ToExif(), "closing finishes the latest pending orientation");
+
+        // アプリの実行中は、閉じたウィンドウの保存を背景で続け、ほかのウィンドウを止めません。
+        File.WriteAllBytes(jpeg, EncodeQuadrantJpeg());
+        var replace = ImageFileOrientation.ReplaceFile;
+        using var release = new ManualResetEventSlim();
+        PendingOrientationSaves.ContinueInBackground = true;
+        try
+        {
+            ImageFileOrientation.ReplaceFile = (source, destination, backup) =>
+            {
+                release.Wait(TimeSpan.FromSeconds(20));
+                replace(source, destination, backup);
+            };
+            var background = new ViewerViewModel(store);
+            await background.OpenPathAsync(jpeg);
+            background.RotateClockwiseCommand.Execute(null);
+            background.RotateClockwiseCommand.Execute(null);
+            background.RotateClockwiseCommand.Execute(null);
+            var stopwatch = Stopwatch.StartNew();
+            background.Close();
+            Check(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"closing does not wait for a slow save ({stopwatch.ElapsedMilliseconds} ms)");
+            Check(!PendingOrientationSaves.WaitForExit(TimeSpan.FromMilliseconds(100)), "the process can wait for the save before exiting");
+
+            // 保存が終わる前に同じ画像を開くと、保存した後の画像を表示します。
+            var next = new ViewerViewModel(store);
+            var opening = next.OpenPathAsync(jpeg);
+            await Task.Delay(200);
+            Check(!opening.IsCompleted, "opening the same image waits for its save");
+            release.Set();
+            await opening;
+            Check(ImageFileOrientation.ReadJpegOrientation(File.ReadAllBytes(jpeg)) == 8, "the background save finishes with the latest orientation");
+            Check(next.CurrentImage!.PixelWidth == 32, "the reopened image shows the saved orientation");
+            Check(PendingOrientationSaves.WaitForExit(TimeSpan.FromSeconds(5)), "no save remains");
+            next.Close();
+        }
+        finally
+        {
+            release.Set();
+            PendingOrientationSaves.ContinueInBackground = false;
+            ImageFileOrientation.ReplaceFile = replace;
+        }
     }
 
     private static async Task DeleteAsync(FileFixture fixture)

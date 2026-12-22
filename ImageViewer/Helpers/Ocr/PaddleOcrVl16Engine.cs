@@ -76,7 +76,7 @@ public sealed partial class PaddleOcrVl16Engine : IDisposable
     public OcrResult Recognize(BitmapSource bitmap, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
-        // 書き出した画像は認識後に削除します。終了などで残った場合も、次回の起動時に削除します。
+        // 書き出した画像は認識後に削除します。終了などで残った場合も、時間がたった後の起動時に削除します。
         string imagePath = Path.Combine(directory, $"{OcrPackage.VlInputFilePrefix}{Guid.NewGuid():N}.png");
         try
         {

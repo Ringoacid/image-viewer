@@ -36,9 +36,9 @@ XAMLのpack URIには、名前空間ではなくアセンブリ名を使いま�
 
 ## 日本語パスと設定ファイル
 
-OpenCVに日本語パスをそのまま渡すと、画像を読み込めない場合があります。`OpenCvWpfHelper.LoadImage`は8.3形式のショートパスで読み込み、失敗時は`File.ReadAllBytes`と`Cv2.ImDecode`を使います。アニメーションGIF/WebPの読み込みにはSkiaSharpを使用しています。
+OpenCVに日本語パスをそのまま渡すと、画像を読み込めない場合があります。`OpenCvWpfHelper.LoadImage`は8.3形式のショートパスで読み込み、失敗時は`File.ReadAllBytes`と`Cv2.ImDecode`を使います。Windowsの文字コードにない文字がパスに残ると、OpenCvSharpは画像を開く前に`ArgumentException`を投げるため、これも失敗として扱います。アニメーションGIF/WebPの読み込みにはSkiaSharpを使用しています。
 
-OpenCVは`ImreadModes.Unchanged`で読むとEXIFの向きを無視し、それ以外のモードではアルファチャンネルを読み込みません。そのため`OpenCvWpfHelper.GetReadMode`では、アルファチャンネルを持たないJPEGだけを、向きを適用するモードで読みます。
+OpenCVは`ImreadModes.Unchanged`で読むとEXIFの向きを無視し、それ以外のモードではアルファチャンネルを読み込みません。そのため`OpenCvWpfHelper.GetReadMode`では、アルファチャンネルを持たないJPEGだけを、向きを適用するモードで読みます。JPEGかどうかは、拡張子ではなく先頭のデータで判断します。
 
 ## フォルダー内の並び順
 
@@ -66,11 +66,13 @@ PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppの
 
 ## 回転の保存とごみ箱
 
-表示中の向きは`ImageOrientation`で表し、先に左右反転してから時計回りに回転します。JPEGの保存は画素を再圧縮せず、EXIFのOrientationだけを書き換えます（`ImageFileOrientation`）。OpenCVもこの向きを適用して表示するため、保存後に開き直しても見た目は変わりません。PNGはWICで保存し直し、元のファイルの補助チャンクを引き継ぎます。TIFFはWICでメタデータを写し、読み直して構造以外の項目がすべて残っているかを確かめます（`FindMissingMetadata`）。GIFとAPNGは画素の値をそのまま並べ替え、LZWとPNGのフィルターは自前で処理します。WebPはSkiaSharpで保存し直し、アニメーションは1フレームずつ合成して書き出します。OpenCVはメタデータを書き出さず、JPEG 2000とEXRは書き出せません。
+表示中の向きは`ImageOrientation`で表し、先に左右反転してから時計回りに回転します。JPEGの保存は画素を再圧縮せず、EXIFのOrientationだけを書き換えます（`ImageFileOrientation`）。OpenCVもこの向きを適用して表示するため、保存後に開き直しても見た目は変わりません。PNGはWICで保存し直し、元のファイルの補助チャンクを引き継ぎます。TIFFはWICでメタデータを写し、読み直して構造以外の項目がすべて残っているかを確かめます（`FindMissingMetadata`）。GIFとAPNGは画素の値をそのまま並べ替え、LZWとPNGのフィルターは自前で処理します。WebPはSkiaSharpで保存し直し、アニメーションは1フレームずつ合成して書き出します。OpenCVはメタデータを書き出しません。EXRは、配布されているOpenCvSharpでは読み書きが無効なので、対応形式に含めません。
 
 保存するかどうかは`OrientationSaveOptions`で決め、設定により保存しなかった場合は`OrientationSaveSkippedException`で理由を返します。形式ごとの保存は`tests/ViewerChecks/FileActionChecks.Formats.cs`で、アプリとは別に組み立てたファイルと比べて確認します。
 
-`ViewerViewModel.ConfirmDeletion`と`MoveToRecycleBin`は、検証で必ず差し替えてください。差し替えないと確認のダイアログで止まるか、利用者のごみ箱にファイルが送られます。`ViewerWindow`のコンストラクターが確認のダイアログを設定し直すため、検証ではウィンドウを作った後に差し替えます。
+`ViewerViewModel.ConfirmDeletion`と`MoveToRecycleBin`は、検証で必ず差し替えてください。差し替えないと確認のダイアログで止まるか、利用者のごみ箱にファイルが送られます。保存中にウィンドウを閉じたときは、`PendingOrientationSaves`が背景で保存を続け、`App`の終了時に待ちます（常駐中のほかのウィンドウを止めないためです）。`App`を作らない検証では、これまでどおり閉じるときに待ちます。
+
+`ViewerWindow`のコンストラクターが確認のダイアログを設定し直すため、検証ではウィンドウを作った後に差し替えます。
 
 ## 常駐（起動の高速化）
 
@@ -78,13 +80,19 @@ PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppの
 
 常駐側は、要求のたびに`ViewerWindow`を新しく作ります（従来どおり、開くたびに別のウィンドウになります）。ウィンドウを閉じると画像もデコーダーも通常どおり解放され、すべて閉じて1.5秒たつと`ResidentService.TrimMemory`がGCとワーキングセットの縮小を行います。待機中にタイマーは動かしません。通知領域のアイコンは`Shell_NotifyIcon`を直接呼びます。受け口は非表示のトップレベルウィンドウで、メッセージ専用ウィンドウにはしません（`TaskbarCreated`や、インストーラーの再起動マネージャーからの`WM_ENDSESSION`が届かないためです）（Windows Formsを参照すると、ImplicitUsingsで型が衝突するためです）。サインイン時の自動起動は、設定画面で利用者が切り替えたときだけ、HKCUのRunに`ImageViewer.exe --resident`を登録または削除します。`dotnet run`など別の実行ファイルからは登録しません。
 
-`KeepOcrModelLoaded`をオンにすると、PP-OCRのエンジン（ONNX Runtimeのセッション）を`OcrEngineCache`に預け、次のウィンドウが引き継ぎます。常駐の開始時と設定の変更時には、背景で先読みします。PaddleOCR-VLは別プロセスで実行するため対象外です。検証（`--resident`）は、通信の名前とレジストリのキーを検証専用に差し替えるので、実際に常駐しているアプリや利用者の設定には触れません。`ViewerSettings`は各ウィンドウが読み込んだ時点の写しを保存するため、別のウィンドウで切り替えた常駐の設定が、開いたままのウィンドウを閉じるときに古い値で上書きされることがあります（従来の設定項目と同じです）。
+`KeepOcrModelLoaded`をオンにすると、PP-OCRのエンジン（ONNX Runtimeのセッション）を`OcrEngineCache`に預け、次のウィンドウが引き継ぎます。常駐の開始時と設定の変更時には、背景で先読みします。PaddleOCR-VLは別プロセスで実行するため対象外です。検証（`--resident`）は、通信の名前とレジストリのキーを検証専用に差し替えるので、実際に常駐しているアプリや利用者の設定には触れません。設定は`ViewerSettingsStore.Update`で読み直し、変えた項目だけを書き換えます。各ウィンドウが持つ値は読み込んだ時点の写しなので、全体を`Save`で書き戻さないでください。画像ファイルを上書き・削除する直前と設定画面を開くときは、`ViewerViewModel.RefreshSettings`でほかのウィンドウの変更を反映します。
 
 ## Windowsの画像関連付け
 
 「プログラムから開く」の候補登録と、既定のアプリの変更は別の処理です。新しい関連付け保護が有効なWindowsでは、UserChoiceのハッシュ登録だけでは変更できず、Windows設定画面の自動操作を使います。
 
 既定のアプリを変更するのは、インストーラーで明示的に選択した形式だけです。サイレントインストールでは変更しません。`CheckAssociations.ps1`は静的検証なので、実際のWindowsで既定のアプリが変わることまでは確認しません。
+
+## アプリの更新のスクリプト
+
+更新は、終了したアプリに代わって Windows PowerShell 5.1 のスクリプトが適用します（`Helpers/Update/AppUpdateService.Scripts.cs`）。スクリプトへ渡す文字列は、必ず`AppendScriptVariable`（Base64）で書いてください。検証は、値を変えても Base64 以外の部分が変わらないことを確かめます。
+
+ポータブル版は、アプリのフォルダーの`.update`へ新しいファイルを写し終えてから入れ替えます。入れ替えの前に`journal.txt`（記録）、`restore.ps1`、「更新を元に戻す.cmd」を置き、終わると記録を最初に消します。記録が残っていれば途中で止まったと判断し、`Program.Main`が`InterruptedUpdate.TryRestore`で元に戻してから開き直します。記録には、新しいファイルと元のファイルの大きさと日時も書きます。止まった後に利用者がZIPを上書きで展開し、ファイルがすべて入れ直されていれば、元に戻さずに今のファイルを使います（`Test-Reinstalled`）。`.update/lock`を開いたままのプロセスがある間は、更新か復元の最中とみなします。スクリプトを単体で動かす検証では、`showMessages: false`を渡してください。渡さないと、確認のダイアログで止まることがあります。
 
 ## Microsoft Store 版（MSIX）
 

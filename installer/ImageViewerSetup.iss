@@ -2,7 +2,7 @@
 ; 画面に出す名前は、インストール時の言語に合わせて {cm:AppDisplayName}（アニメーション画像ビューアー / Animated Image Viewer）を使います。
 ; RegisteredName は RegisteredApplications の値の名前で、画面に出ない識別子です。1.8 以前の登録を引き継ぐため変えません。
 #define RegisteredName "Image Viewer"
-#define MyAppVersion "1.9.0.0"
+#define MyAppVersion "1.9.1.0"
 #define BuildOutput "..\dist\ImageViewer-win-x64"
 
 [Setup]
@@ -120,7 +120,6 @@ Root: HKCU; Subkey: "Software\Classes\.pnm\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\.pfm\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.sr\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.ras\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\.exr\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.hdr\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.pic\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 
@@ -144,7 +143,6 @@ Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedType
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".pfm"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".sr"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".ras"; ValueData: ""
-Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".exr"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".hdr"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".pic"; ValueData: ""
 
@@ -168,7 +166,6 @@ Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueT
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pfm"; ValueData: "ImageViewer.Image"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".sr"; ValueData: "ImageViewer.Image"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ras"; ValueData: "ImageViewer.Image"
-Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".exr"; ValueData: "ImageViewer.Image"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".hdr"; ValueData: "ImageViewer.Image"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pic"; ValueData: "ImageViewer.Image"
 
@@ -221,7 +218,7 @@ begin
   AssociationExtensions := TStringList.Create;
   // DirectoryImageCatalog.Extensions と同じ一覧です。静的検証で一致を確認します。
   AssociationExtensions.Text := ReplaceText(
-    '.jpg|.jpeg|.jpe|.png|.bmp|.dib|.gif|.tiff|.tif|.webp|.jp2|.pbm|.pgm|.ppm|.pxm|.pnm|.pfm|.sr|.ras|.exr|.hdr|.pic',
+    '.jpg|.jpeg|.jpe|.png|.bmp|.dib|.gif|.tiff|.tif|.webp|.jp2|.pbm|.pgm|.ppm|.pxm|.pnm|.pfm|.sr|.ras|.hdr|.pic',
     '|', #13#10);
   AssociationPage := CreateInputOptionPage(wpSelectTasks,
     CustomMessage('AssociationsTitle'), CustomMessage('AssociationsDescription'),
@@ -265,12 +262,21 @@ begin
     NewLine + Space + ReplaceText(Selected, ',', ', ');
 end;
 
+// 1.9.0 以前は、開けない .exr も候補に登録していました。更新のときに、このアプリが登録した値だけを消します。
+procedure RemoveUnsupportedAssociations();
+begin
+  RegDeleteValue(HKCU, 'Software\Classes\.exr\OpenWithProgids', 'ImageViewer.Image');
+  RegDeleteValue(HKCU, 'Software\Classes\Applications\ImageViewer.exe\SupportedTypes', '.exr');
+  RegDeleteValue(HKCU, 'Software\ImageViewer\Capabilities\FileAssociations', '.exr');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Selected, ReportPath, FailureDetails: String;
   ReportData: AnsiString;
   ExitCode: Integer;
 begin
+  if CurStep = ssInstall then RemoveUnsupportedAssociations();
   if CurStep <> ssPostInstall then Exit;
   // サイレント実行では画面で選択できないため、既定のアプリは変更しません。
   if WizardSilent then Exit;
@@ -313,6 +319,64 @@ end;
 procedure DeinitializeSetup();
 begin
   if AssociationExtensions <> nil then AssociationExtensions.Free;
+end;
+
+function GetWindowThreadProcessId(Window: HWND; var ProcessId: DWORD): DWORD;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+function OpenProcess(DesiredAccess: DWORD; InheritHandle: BOOL; ProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function QueryFullProcessImageName(Process: THandle; Flags: DWORD; ExeName: String; var Size: DWORD): BOOL;
+  external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+// ウィンドウを作ったプロセスの実行ファイル。調べられないときは空文字列を返します。
+function GetWindowExecutable(Window: HWND): String;
+var
+  ProcessId, Size: DWORD;
+  Process: THandle;
+begin
+  Result := '';
+  ProcessId := 0;
+  GetWindowThreadProcessId(Window, ProcessId);
+  if ProcessId = 0 then Exit;
+  Process := OpenProcess($1000, False, ProcessId); // PROCESS_QUERY_LIMITED_INFORMATION
+  if Process = 0 then Exit;
+  Size := 32767;
+  SetLength(Result, Size);
+  if QueryFullProcessImageName(Process, 0, Result, Size) then
+    SetLength(Result, Size)
+  else
+    Result := '';
+  CloseHandle(Process);
+end;
+
+// 常駐しているアプリを終わらせてから、ファイルを削除します。終わらせないと、実行ファイルが残り、
+// 通知領域のアイコンから古いアプリを使い続けられてしまいます。
+// 常駐のウィンドウ（Helpers/Resident/TrayIcon.cs）は、WM_CLOSE を受け取るとアプリを終了します。
+procedure CloseResidentApp();
+var
+  Window: HWND;
+  Remaining: Integer;
+begin
+  Window := FindWindowByWindowName('ImageViewerTray');
+  if Window = 0 then Exit;
+  // 別のフォルダーで常駐しているポータブル版は終わらせません。
+  if CompareText(GetWindowExecutable(Window), ExpandConstant('{app}\ImageViewer.exe')) <> 0 then Exit;
+  PostMessage(Window, 16, 0, 0);
+  // 回転の保存が終わるのを待つことがあります。ウィンドウが消えてからプロセスが終わるまでの時間も見込みます。
+  Remaining := 100;
+  while (Remaining > 0) and (FindWindowByWindowName('ImageViewerTray') <> 0) do
+  begin
+    Sleep(100);
+    Remaining := Remaining - 1;
+  end;
+  Sleep(1500);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then CloseResidentApp();
 end;
 
 function GetDefaultAppsUri(Param: String): String;

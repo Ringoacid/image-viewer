@@ -13,6 +13,9 @@ internal static partial class ImageFileOrientation
         new[] { 254, 256, 257, 258, 259, 262, 273, 277, 278, 279, 282, 283, 284, 296, 317, 322, 323, 324, 325, 338, 339 }
             .Select(tag => $"/ifd/{{ushort={tag}}}"), StringComparer.Ordinal);
 
+    // 画素を並べ替えるので、保存した後の向きは常に 1（そのまま）です。
+    private const string TiffOrientationQuery = "/ifd/{ushort=274}";
+
     // EXIF の画素数。縦横が入れ替わる回転では、値を入れ替えて保存します。
     private const string ExifPixelWidthQuery = "/ifd/exif/{ushort=40962}";
     private const string ExifPixelHeightQuery = "/ifd/exif/{ushort=40963}";
@@ -30,14 +33,17 @@ internal static partial class ImageFileOrientation
         // ビューアは 1 ページ目だけを表示するため、2 ページ目以降を回転するかどうかを決められません。
         if (decoder.Frames.Count != 1) throw new OrientationSaveSkippedException("複数ページの TIFF は保存しません。");
         var frame = decoder.Frames[0];
-        var rotated = new TransformedBitmap(frame, change.ToTransform());
         var original = frame.Metadata as BitmapMetadata;
+        // 表示中の画像は、記録済みの向きを適用した後の見た目です。画素の並びから見て、その向きと今回の変更を続けて適用します。
+        change = ReadTiffOrientation(original).Then(change);
+        var rotated = new TransformedBitmap(frame, change.ToTransform());
         var compression = TiffCompression(original);
         string? failure;
         try
         {
             var metadata = original?.Clone();
             if (metadata is not null && change.SwapsDimensions) SwapExifPixelSize(metadata);
+            if (metadata?.ContainsQuery(TiffOrientationQuery) == true) metadata.SetQuery(TiffOrientationQuery, (ushort)1);
             byte[] encoded = EncodeTiff(rotated, metadata, frame.ColorContexts, compression);
             failure = original is null ? null : FindMissingMetadata(original, encoded, change);
             if (failure is null) return encoded;
@@ -81,6 +87,19 @@ internal static partial class ImageFileOrientation
         };
     }
 
+    /// <summary>TIFF に記録された向き。記録がないときと、値が正しくないときは、そのままの向きとして扱います。</summary>
+    private static ImageOrientation ReadTiffOrientation(BitmapMetadata? metadata)
+    {
+        try
+        {
+            return metadata?.ContainsQuery(TiffOrientationQuery) == true
+                ? ImageOrientation.FromExif(Convert.ToInt32(metadata.GetQuery(TiffOrientationQuery), System.Globalization.CultureInfo.InvariantCulture))
+                : ImageOrientation.Identity;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or ArgumentException or COMException
+            or InvalidCastException or FormatException or OverflowException) { return ImageOrientation.Identity; }
+    }
+
     private static void SwapExifPixelSize(BitmapMetadata metadata)
     {
         if (!metadata.ContainsQuery(ExifPixelWidthQuery) || !metadata.ContainsQuery(ExifPixelHeightQuery)) return;
@@ -97,7 +116,7 @@ internal static partial class ImageFileOrientation
         var after = written.Metadata is BitmapMetadata metadata ? FlattenMetadata(metadata) : [];
         foreach (var (query, value) in FlattenMetadata(original))
         {
-            if (TiffStructureQueries.Contains(query)) continue;
+            if (TiffStructureQueries.Contains(query) || query == TiffOrientationQuery) continue;
             string expected = value;
             // 画素数の項目は、縦横を入れ替えて保存しています。
             if (change.SwapsDimensions && query == "/ifd/{ushort=34665}/{ushort=40962}") expected = FlattenValue(original, ExifPixelHeightQuery) ?? value;

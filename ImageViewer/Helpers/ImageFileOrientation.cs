@@ -50,7 +50,7 @@ internal static partial class ImageFileOrientation
         {
             ImageFormat.Jpeg => RotateJpeg(original, change),
             ImageFormat.Png => RotatePngOrApng(original, change, options, progress),
-            ImageFormat.Bmp => Reencode(original, change, new BmpBitmapEncoder()),
+            ImageFormat.Bmp => RotateBmp(original, change),
             ImageFormat.Gif => RotateGif(original, change, options, progress),
             ImageFormat.WebP => RotateWebP(original, change, options, progress),
             ImageFormat.Tiff => RotateTiff(original, change, options, out result),
@@ -306,6 +306,65 @@ internal static partial class ImageFileOrientation
         else BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(offset), value);
     }
 
+    /// <summary>
+    /// BMP を回転します。1 画素 32 ビットの BMP は、画素の値をそのまま並べ替えます。Windows のエンコーダーは 4 バイト目の透明度を
+    /// 書き出さず、失ってしまうためです。画素以外（ヘッダーの色の定義や ICC プロファイル）は変わりません。
+    /// </summary>
+    internal static byte[] RotateBmp(byte[] bmp, ImageOrientation change)
+    {
+        const int fileHeader = 14;
+        const uint noCompression = 0, bitFields = 3, alphaBitFields = 6;
+        if (bmp.Length < fileHeader + 40 || ReadUInt32(bmp, fileHeader, little: true) < 40) return Reencode(bmp, change, new BmpBitmapEncoder());
+        uint headerSize = ReadUInt32(bmp, fileHeader, little: true);
+        int bitsPerPixel = ReadUInt16(bmp, fileHeader + 14, little: true);
+        uint compression = ReadUInt32(bmp, fileHeader + 16, little: true);
+        if (bitsPerPixel != 32 || compression is not (noCompression or bitFields or alphaBitFields))
+        {
+            // V4 以降のヘッダーは、透明度に使うビットを記録できます。
+            if (bitsPerPixel == 16 && headerSize >= 56 && bmp.Length >= fileHeader + 56 && ReadUInt32(bmp, fileHeader + 52, little: true) != 0)
+                throw new OrientationSaveSkippedException("透明度のある 16 ビットの BMP は、透明度を保てないため保存しません。");
+            return Reencode(bmp, change, new BmpBitmapEncoder());
+        }
+
+        int width = BinaryPrimitives.ReadInt32LittleEndian(bmp.AsSpan(fileHeader + 4));
+        int signedHeight = BinaryPrimitives.ReadInt32LittleEndian(bmp.AsSpan(fileHeader + 8));
+        long offset = ReadUInt32(bmp, 10, little: true);
+        long height = Math.Abs((long)signedHeight);
+        if (width <= 0 || height is 0 or > int.MaxValue || offset < fileHeader + headerSize || offset + 4 * height * width > bmp.Length)
+            throw new InvalidDataException("BMP のデータが不正なため、向きを保存できません。");
+
+        byte[] result = (byte[])bmp.Clone();
+        int columns = width, rows = (int)height;
+        bool swap = change.SwapsDimensions, bottomUp = signedHeight > 0;
+        int newColumns = swap ? rows : columns, newRows = swap ? columns : rows;
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(fileHeader + 4), newColumns);
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(fileHeader + 8), bottomUp ? newRows : -newRows);
+        if (swap)
+        {
+            // 縦横が入れ替わる回転では、横と縦の解像度も入れ替えます。
+            bmp.AsSpan(fileHeader + 24, 4).CopyTo(result.AsSpan(fileHeader + 28));
+            bmp.AsSpan(fileHeader + 28, 4).CopyTo(result.AsSpan(fileHeader + 24));
+        }
+
+        // 移動先の位置は x と y の 1 次式になるため、原点と、x・y を 1 進めたときの差から求めます。
+        long Target(int x, int y)
+        {
+            var (tx, ty, _, _) = TransformRectangle(x, y, 1, 1, columns, rows, change);
+            return ((bottomUp ? newRows - 1 - ty : ty) * (long)newColumns) + tx;
+        }
+        long origin = Target(0, 0);
+        long stepX = columns > 1 ? Target(1, 0) - origin : 0, stepY = rows > 1 ? Target(0, 1) - origin : 0;
+        var source = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(bmp.AsSpan((int)offset, checked(4 * rows * columns)));
+        var target = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(result.AsSpan((int)offset, checked(4 * rows * columns)));
+        for (int y = 0; y < rows; y++)
+        {
+            var row = source.Slice((bottomUp ? rows - 1 - y : y) * columns, columns);
+            long index = origin + stepY * y;
+            for (int x = 0; x < row.Length; x++, index += stepX) target[(int)index] = row[x];
+        }
+        return result;
+    }
+
     /// <summary>画素を Windows のエンコーダーで保存し直します。ビット深度、パレット、透明度はそのまま保ちます。</summary>
     private static byte[] Reencode(byte[] data, ImageOrientation change, BitmapEncoder encoder)
     {
@@ -468,14 +527,23 @@ internal static partial class ImageFileOrientation
         return crc ^ 0xFFFFFFFF;
     }
 
+    /// <summary>ファイルの置き換え。引数は新しい内容、置き換える対象、元の内容の退避先です。検証では、途中で失敗する処理に差し替えます。</summary>
+    internal static Action<string, string, string> ReplaceFile { get; set; } =
+        (source, destination, backup) => File.Replace(source, destination, backup, ignoreMetadataErrors: true);
+
     /// <summary>
     /// 同じフォルダーの一時ファイルに書き込んでから置き換えます。途中で失敗しても元の画像は壊れません。
     /// 作成日時やアクセス権など、元のファイルの属性は Windows の置換処理で引き継ぎます。
     /// </summary>
+    /// <remarks>
+    /// Windows の置換処理は、元のファイルの名前を変えた後に失敗することがあります。元の内容の退避先を必ず指定し、
+    /// 元の場所にファイルがあると確かめるまで、一時ファイルも退避したファイルも消しません。
+    /// </remarks>
     private static void ReplaceContents(string path, ReadOnlyMemory<byte> contents)
     {
         string directory = Path.GetDirectoryName(path)!;
-        string temporaryPath = Path.Combine(directory, $"~{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        string prefix = Path.Combine(directory, $"~{Path.GetFileName(path)}.{Guid.NewGuid():N}");
+        string temporaryPath = prefix + ".tmp", backupPath = prefix + ".bak";
         try
         {
             using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -483,11 +551,31 @@ internal static partial class ImageFileOrientation
                 stream.Write(contents.Span);
                 stream.Flush(flushToDisk: true);
             }
-            File.Replace(temporaryPath, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            ReplaceFile(temporaryPath, path, backupPath);
+        }
+        catch (Exception ex) when (!File.Exists(path) && (File.Exists(backupPath) || File.Exists(temporaryPath)))
+        {
+            // 元の場所からファイルがなくなっています。退避した元の内容を戻し、それもなければ新しい内容を置きます。
+            string remaining = File.Exists(backupPath) ? backupPath : temporaryPath;
+            try { File.Move(remaining, path); }
+            catch (Exception restore) when (restore is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException($"保存の途中で失敗し、元の名前に戻せませんでした。画像は「{remaining}」に残っています。", ex);
+            }
+            throw;
         }
         finally
         {
-            try { File.Delete(temporaryPath); }
+            if (File.Exists(path))
+            {
+                TryDelete(temporaryPath);
+                TryDelete(backupPath);
+            }
+        }
+
+        static void TryDelete(string file)
+        {
+            try { File.Delete(file); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // 片付けの失敗で、元の保存エラーを隠さないようにします。

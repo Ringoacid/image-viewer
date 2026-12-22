@@ -110,10 +110,14 @@ internal static class OcrChecks
         var obsolete = Path.Combine(package.RootDirectory, "ppocrv5-old");
         Directory.CreateDirectory(obsolete);
         File.WriteAllText(Path.Combine(obsolete, "old.onnx"), "old");
-        File.WriteAllText(Path.Combine(package.InstallDirectory, "partial.tmp"), "partial");
+        string oldDownload = Path.Combine(package.InstallDirectory, "partial.tmp"), oldInput = Path.Combine(package.InstallDirectory, "ocr-input-old.png");
+        string newDownload = Path.Combine(package.InstallDirectory, "running.tmp"), newInput = Path.Combine(package.InstallDirectory, "ocr-input-new.png");
+        foreach (string file in new[] { oldDownload, oldInput, newDownload, newInput }) File.WriteAllText(file, "partial");
+        foreach (string file in new[] { oldDownload, oldInput }) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-1));
         package.RemoveObsoleteFiles();
         Check(!Directory.Exists(obsolete) && package.IsInstalled, "startup cleanup removes only other versions");
-        Check(!File.Exists(Path.Combine(package.InstallDirectory, "partial.tmp")), "startup cleanup removes interrupted downloads");
+        Check(!File.Exists(oldDownload) && !File.Exists(oldInput), "startup cleanup removes interrupted downloads and leftover images");
+        Check(File.Exists(newDownload) && File.Exists(newInput), "startup cleanup keeps the files another window is using");
 
         // 読み込み済みの DLL を再現するため、削除を許可せずにファイルを開いたままにします。
         using (new FileStream(Path.Combine(package.InstallDirectory, "runtime.dll"), FileMode.Open, FileAccess.Read, FileShare.Read))

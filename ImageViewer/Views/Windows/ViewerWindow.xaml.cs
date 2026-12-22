@@ -414,6 +414,7 @@ public partial class ViewerWindow : Window
     }
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
+        ViewModel.RefreshSettings();
         new ViewerSettingsWindow(ViewModel) { Owner = this }.ShowDialog();
         ImageViewer.Focus();
     }
