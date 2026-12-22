@@ -17,6 +17,8 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? activeCancellation;
     private AppUpdateCheckResult? latestCheckResult;
     private bool isDisposed;
+    // 同じプロセスのほかのウィンドウと、同時に更新を適用しないための印です。
+    private static int installInProgress;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBusy))]
@@ -60,6 +62,12 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsBannerVisible))]
     private bool isBannerDismissed;
 
+    /// <summary>更新を適用できなかった理由。通知バーと設定画面に、次の更新を始めるまで表示します。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SummaryText))]
+    [NotifyPropertyChangedFor(nameof(IsBannerVisible))]
+    private string failureMessage = "";
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SummaryText))]
     [NotifyPropertyChangedFor(nameof(BannerMessage))]
@@ -90,6 +98,8 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     {
         this.service = service;
         this.openUrl = openUrl;
+        if (service.TakeLastFailure() is { } reason)
+            failureMessage = $"前回の更新を適用できませんでした。元のバージョンのまま起動しています。 {reason}";
         // 前回の更新で残った一時ファイルがあれば静かに片付けます。
         try { service.CleanupOldDownloads(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -100,12 +110,13 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     public string InstallKindText => InstallKind == AppInstallKind.Installer ? "インストーラー版" : "ポータブル版";
     public bool IsBusy => IsChecking || IsDownloading || IsInstalling;
     public bool CanInstallUpdate => HasUpdate && !IsBusy && !isDisposed;
-    public bool IsBannerVisible => HasUpdate && !IsBannerDismissed;
+    public bool IsBannerVisible => (HasUpdate || FailureMessage.Length > 0) && !IsBannerDismissed;
     public bool HasReleaseUrl => IsAllowedHttpsUrl(LatestReleaseUrl);
 
     public string SummaryText => IsInstalling ? "更新を準備しています…"
         : IsDownloading ? "更新をダウンロードしています…"
         : IsChecking ? "更新を確認しています…"
+        : FailureMessage.Length > 0 ? FailureMessage
         : HasUpdate ? $"新しいバージョン {LatestVersionText} が利用可能です"
         : IsUpToDate ? "最新のバージョンです"
         : $"現在のバージョン: {CurrentVersionText}";
@@ -166,6 +177,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
             {
                 HasUpdate = false;
                 IsUpToDate = true;
+                FailureMessage = "";
                 LatestVersionText = result.LatestRelease?.Version.ToString() ?? "";
                 if (!silentOnFailure) StatusMessage = $"お使いの{AppInfo.DisplayName} {CurrentVersionText} は最新です。";
             }
@@ -192,8 +204,14 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
     {
         if (latestCheckResult is not { IsUpdateAvailable: true, LatestRelease: { } release, TargetAsset: { } asset })
             return;
+        if (Interlocked.Exchange(ref installInProgress, 1) != 0)
+        {
+            StatusMessage = FailureMessage = "ほかのウィンドウで更新しています。";
+            return;
+        }
 
         activeCancellation = new CancellationTokenSource();
+        FailureMessage = "";
         IsDownloading = true;
         DownloadProgress = 0;
         IsDownloadIndeterminate = asset.Size <= 0;
@@ -230,7 +248,11 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            if (!isDisposed) StatusMessage = $"更新をインストールできませんでした。 {ex.Message}";
+            if (!isDisposed)
+            {
+                StatusMessage = FailureMessage = $"更新をインストールできませんでした。 {ex.Message}";
+                IsBannerDismissed = false;
+            }
         }
         finally
         {
@@ -240,6 +262,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
             IsInstalling = false;
             IsDownloadIndeterminate = false;
             DownloadProgressText = "";
+            Volatile.Write(ref installInProgress, 0);
         }
     }
 
