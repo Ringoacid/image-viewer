@@ -17,6 +17,28 @@ internal static class DecoderChecks
         yield return ("unusual channel counts retain channel zero", UnusualChannelsAsync);
         yield return ("8-bit PNG decodes every pixel and releases its source file", PngAsync);
         yield return ("16-bit PNG retains full-size normalized output", DeepPngAsync);
+        yield return ("file names outside the system code page open in every format", FileNamesAsync);
+    }
+
+    private static Task FileNamesAsync()
+    {
+        string directory = CreateDirectory();
+        try
+        {
+            using var mat = Pattern(37, 23, 3);
+            foreach (string extension in new[] { ".jpg", ".png", ".bmp", ".tif", ".webp", ".ppm", ".gif" })
+                foreach (string name in new[] { "日本語", "café", "한국어", "🎨", "Ωmega ß" })
+                {
+                    string path = Path.Combine(directory, name + extension);
+                    Check(Cv2.ImEncode(extension, mat, out byte[] encoded), $"{extension} fixture encoding succeeds");
+                    File.WriteAllBytes(path, encoded);
+                    using var decoded = ViewerImageDecoder.Decode(path);
+                    using var prefetched = ViewerImageDecoder.DecodeForPrefetch(path);
+                    Check(decoded.Frames[0].PixelWidth == 37 && prefetched.Frames[0].PixelWidth == 37, $"{name}{extension} opens");
+                }
+        }
+        finally { DeleteDirectory(directory); }
+        return Task.CompletedTask;
     }
 
     private static Task CopyOnceAsync()

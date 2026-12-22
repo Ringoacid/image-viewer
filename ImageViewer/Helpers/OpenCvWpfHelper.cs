@@ -54,7 +54,13 @@ public static class OpenCvWpfHelper
 
         ImreadModes mode = GetReadMode(filePath);
         string shortPath = GetShortPath(filePath);
-        Mat mat = Cv2.ImRead(shortPath, mode);
+        Mat? mat = null;
+        try { mat = Cv2.ImRead(shortPath, mode); }
+        catch (ArgumentException)
+        {
+            // Windows の文字コード（日本語環境では CP932）にない文字を含むパスは、OpenCV に渡せません。
+            // 8.3 形式の名前がないドライブでは、ショートパスにもその文字が残ります。
+        }
         if (mat == null || mat.Empty())
         {
             mat?.Dispose();
