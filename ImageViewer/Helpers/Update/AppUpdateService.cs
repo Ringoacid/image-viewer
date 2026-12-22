@@ -15,7 +15,7 @@ namespace ImageViewer.Helpers.Update;
 /// GitHub Releases から最新バージョンを確認し、ダウンロードして更新を適用します。
 /// 問い合わせとダウンロードはアプリ自身が HTTPS で行い、ほかのプログラムは呼び出しません。
 /// </summary>
-public sealed class AppUpdateService
+public sealed partial class AppUpdateService
 {
     public const string DefaultRepository = "Ringoacid/image-viewer";
     public const string InnoSetupAppId = "{13885F59-B99D-4C94-8F0F-358B90783059}";
@@ -157,6 +157,8 @@ public sealed class AppUpdateService
     /// </summary>
     public void CleanupOldDownloads()
     {
+        try { InterruptedUpdate.Cleanup(AppDirectory); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         if (!Directory.Exists(DownloadDirectory)) return;
         var threshold = DateTime.UtcNow - DownloadRetention;
         foreach (var entry in new DirectoryInfo(DownloadDirectory).EnumerateFileSystemInfos())
@@ -302,30 +304,38 @@ public sealed class AppUpdateService
                 throw new InvalidOperationException("ポータブル版の更新ファイルは .zip である必要があります。");
             string stagingRoot = Path.Combine(DownloadDirectory, $"staging-{Guid.NewGuid():N}");
             string sourceRoot = ExtractPortableArchive(fullPackagePath, stagingRoot);
+            try { CheckPathLengths(sourceRoot, AppDirectory); }
+            catch (AppUpdateException)
+            {
+                try { Directory.Delete(stagingRoot, recursive: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                throw;
+            }
             script = BuildPortableUpdateScript(pid, sourceRoot, stagingRoot, fullPackagePath, AppDirectory, launchArg, scriptPath, FailurePath);
         }
 
         // Windows PowerShell 5.1 で日本語パスを文字化けさせないため、UTF-8 (BOM 付き) で書き出します。
         File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = ResolveWindowsPowerShellPath(),
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            // アプリのフォルダーを作業フォルダーにしたまま、そのフォルダーを書き換えないようにします。
-            WorkingDirectory = DownloadDirectory,
-        };
-        startInfo.ArgumentList.Add("-NoProfile");
-        startInfo.ArgumentList.Add("-ExecutionPolicy");
-        startInfo.ArgumentList.Add("Bypass");
-        startInfo.ArgumentList.Add("-WindowStyle");
-        startInfo.ArgumentList.Add("Hidden");
-        startInfo.ArgumentList.Add("-File");
-        startInfo.ArgumentList.Add(scriptPath);
-
+        // アプリのフォルダーを作業フォルダーにしたまま、そのフォルダーを書き換えないようにします。
+        var startInfo = CreateScriptStartInfo(scriptPath, DownloadDirectory);
         startProcess(startInfo);
         return scriptPath;
+    }
+
+    /// <summary>スクリプトを、画面を出さずに実行する設定。</summary>
+    internal static ProcessStartInfo CreateScriptStartInfo(string scriptPath, string workingDirectory)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = workingDirectory,
+        };
+        foreach (string argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath })
+            startInfo.ArgumentList.Add(argument);
+        return startInfo;
     }
 
     /// <summary>ポータブル版 ZIP を一時ディレクトリへ安全に展開し、ImageViewer.exe を含むルートを返します。</summary>
@@ -382,6 +392,21 @@ public sealed class AppUpdateService
     }
 
     /// <summary>
+    /// Windows PowerShell は、260 文字以上のパスを扱えません。作業用フォルダーへ写すときのパスが収まらない場所では、始める前に知らせます。
+    /// </summary>
+    private static void CheckPathLengths(string sourceRoot, string appDirectory)
+    {
+        const int maximumFilePath = 259, maximumDirectoryPath = 247;
+        string workRoot = Path.Combine(appDirectory, WorkDirectoryName, "new");
+        foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
+        {
+            string copy = Path.Combine(workRoot, Path.GetRelativePath(sourceRoot, file));
+            if (copy.Length > maximumFilePath || Path.GetDirectoryName(copy)!.Length > maximumDirectoryPath)
+                throw new AppUpdateException("アプリを置いているフォルダーのパスが長すぎるため、更新できません。アプリのフォルダーを、もっと浅い場所へ移してから更新してください。");
+        }
+    }
+
+    /// <summary>
     /// ポータブル版は、同じフォルダーのアプリがほかに動いていると、使用中のファイルを置き換えられません。
     /// インストーラー版は、Inno Setup がほかのプロセスを閉じます。
     /// </summary>
@@ -411,182 +436,6 @@ public sealed class AppUpdateService
         }
         return count;
     }
-
-    internal static string BuildInstallerUpdateScript(
-        int parentPid,
-        string installerPath,
-        string installDir,
-        string? reopenImagePath,
-        string scriptPath,
-        string failurePath)
-    {
-        var sb = new StringBuilder();
-        AppendScriptHeader(sb, parentPid, installDir, reopenImagePath, scriptPath, failurePath);
-        AppendScriptVariable(sb, "installerPath", installerPath);
-        sb.AppendLine(CommonScriptFunctions);
-        sb.AppendLine("""
-            try {
-                $deadline = (Get-Date).AddSeconds($waitSeconds)
-                while (((Get-Date) -lt $deadline) -and (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) {
-                    Start-Sleep -Milliseconds 200
-                }
-                $installerArgs = "/SILENT /CLOSEAPPLICATIONS /NORESTART /DIR=`"$appDir`""
-                $proc = Start-Process -FilePath $installerPath -ArgumentList $installerArgs -Wait -PassThru
-                if ($proc.ExitCode -ne 0) { throw "インストーラーが完了しませんでした（終了コード $($proc.ExitCode)）。" }
-                Remove-Item -LiteralPath $installerPath -Force -ErrorAction SilentlyContinue
-            } catch {
-                Save-Failure $_
-            } finally {
-                Start-App
-                Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
-            }
-            """);
-        return sb.ToString();
-    }
-
-    /// <summary>
-    /// ポータブル版のファイルを置き換えるスクリプト。同じフォルダーのアプリがすべて終わるまで待ち、新しいファイルを
-    /// アプリのフォルダーの中へ写し終えてから、1 つずつ入れ替えます。途中で失敗したときは、入れ替えたファイルをすべて元に戻します。
-    /// </summary>
-    internal static string BuildPortableUpdateScript(
-        int parentPid,
-        string sourceRoot,
-        string stagingRoot,
-        string zipPath,
-        string appDir,
-        string? reopenImagePath,
-        string scriptPath,
-        string failurePath,
-        int waitSeconds = DefaultWaitSeconds)
-    {
-        var sb = new StringBuilder();
-        AppendScriptHeader(sb, parentPid, appDir, reopenImagePath, scriptPath, failurePath, waitSeconds);
-        AppendScriptVariable(sb, "sourceRoot", TrimTrailingSlashUnlessRoot(sourceRoot));
-        AppendScriptVariable(sb, "stagingRoot", stagingRoot);
-        AppendScriptVariable(sb, "zipPath", zipPath);
-        sb.AppendLine(CommonScriptFunctions);
-        sb.AppendLine("""
-            function Move-File([string]$from, [string]$to) {
-                for ($attempt = 1; ; $attempt++) {
-                    try {
-                        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($to))
-                        [System.IO.File]::Move($from, $to)
-                        return
-                    } catch {
-                        if ($attempt -ge 10) { throw }
-                        Start-Sleep -Milliseconds 300
-                    }
-                }
-            }
-
-            $workRoot = [System.IO.Path]::Combine($appDir, '.update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-            $newRoot = [System.IO.Path]::Combine($workRoot, 'new')
-            $oldRoot = [System.IO.Path]::Combine($workRoot, 'old')
-            $restored = $true
-            try {
-                $deadline = (Get-Date).AddSeconds($waitSeconds)
-                while ((Get-Process -Id $parentPid -ErrorAction SilentlyContinue) -or (Test-AppRunning)) {
-                    if ((Get-Date) -ge $deadline) { throw 'アプリのほかのウィンドウが開いたままでした。すべて閉じてから、もう一度更新してください。' }
-                    Start-Sleep -Milliseconds 200
-                }
-
-                # 先にすべて写します。空き容量が足りないときなどは、ここで止まり、今のアプリには触れません。
-                $relatives = @(foreach ($file in [System.IO.Directory]::GetFiles($sourceRoot, '*', 'AllDirectories')) {
-                    $relative = $file.Substring($sourceRoot.Length).TrimStart('\')
-                    $copy = [System.IO.Path]::Combine($newRoot, $relative)
-                    [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($copy))
-                    [System.IO.File]::Copy($file, $copy)
-                    $relative
-                })
-
-                $saved = New-Object 'System.Collections.Generic.List[string]'
-                $placed = New-Object 'System.Collections.Generic.List[string]'
-                try {
-                    foreach ($relative in $relatives) {
-                        $target = [System.IO.Path]::Combine($appDir, $relative)
-                        if ([System.IO.File]::Exists($target)) {
-                            Move-File $target ([System.IO.Path]::Combine($oldRoot, $relative))
-                            $saved.Add($relative)
-                        }
-                        Move-File ([System.IO.Path]::Combine($newRoot, $relative)) $target
-                        $placed.Add($relative)
-                    }
-                } catch {
-                    $cause = $_
-                    foreach ($relative in $placed) {
-                        try { Move-File ([System.IO.Path]::Combine($appDir, $relative)) ([System.IO.Path]::Combine($newRoot, $relative)) }
-                        catch { $restored = $false }
-                    }
-                    foreach ($relative in $saved) {
-                        try { Move-File ([System.IO.Path]::Combine($oldRoot, $relative)) ([System.IO.Path]::Combine($appDir, $relative)) }
-                        catch { $restored = $false }
-                    }
-                    if (-not $restored) { throw "元のファイルの一部を戻せませんでした。元のファイルは $oldRoot にあります。リリースページから入手し直してください。" }
-                    throw $cause
-                }
-                Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
-            } catch {
-                Save-Failure $_
-            } finally {
-                # 元に戻せなかったときは、元のファイルを残します。
-                if ($restored) { Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue }
-                Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue
-                Start-App
-                Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
-            }
-            """);
-        return sb.ToString();
-    }
-
-    /// <summary>終了するアプリを待つ時間。終了時に、回転の保存が終わるのを待つことがあります。</summary>
-    private const int DefaultWaitSeconds = 60;
-
-    private static void AppendScriptHeader(StringBuilder sb, int parentPid, string appDir, string? reopenImagePath,
-        string scriptPath, string failurePath, int waitSeconds = DefaultWaitSeconds)
-    {
-        string normalizedAppDir = TrimTrailingSlashUnlessRoot(appDir);
-        sb.AppendLine("$ErrorActionPreference = 'Stop'");
-        sb.AppendLine($"$parentPid = {parentPid}");
-        sb.AppendLine($"$waitSeconds = {waitSeconds}");
-        AppendScriptVariable(sb, "appDir", normalizedAppDir);
-        AppendScriptVariable(sb, "appExePath", Path.Combine(normalizedAppDir, ExecutableName));
-        AppendScriptVariable(sb, "reopenImagePath", reopenImagePath);
-        AppendScriptVariable(sb, "scriptPath", scriptPath);
-        AppendScriptVariable(sb, "failurePath", failurePath);
-    }
-
-    private static void AppendScriptVariable(StringBuilder sb, string name, string? value) =>
-        sb.AppendLine($"${name} = {(value is null ? "$null" : $"'{EscapePowerShellSingleQuoted(value)}'")}");
-
-    /// <summary>
-    /// 更新のスクリプトの共通部分。パスの角かっこをワイルドカードとして扱わないよう、-LiteralPath と .NET の機能を使います。
-    /// </summary>
-    private const string CommonScriptFunctions = """
-
-        function Test-AppRunning {
-            $running = @(Get-Process -Name 'ImageViewer' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $appExePath })
-            return $running.Count -gt 0
-        }
-
-        function Save-Failure($record) {
-            $exception = $record.Exception
-            while ($exception.InnerException) { $exception = $exception.InnerException }
-            try { [System.IO.File]::WriteAllText($failurePath, $exception.Message) } catch { }
-        }
-
-        # 更新できなかったときも、元のアプリを開き直します。
-        function Start-App {
-            if (-not (Test-Path -LiteralPath $appExePath)) { return }
-            $info = New-Object System.Diagnostics.ProcessStartInfo
-            $info.FileName = $appExePath
-            $info.WorkingDirectory = $appDir
-            $info.UseShellExecute = $true
-            # 空白を含むパスも 1 つの引数として渡します。
-            if ($reopenImagePath -and (Test-Path -LiteralPath $reopenImagePath)) { $info.Arguments = '"' + $reopenImagePath + '"' }
-            try { [void][System.Diagnostics.Process]::Start($info) } catch { }
-        }
-
-        """;
 
     private async Task<(AppReleaseInfo? Release, HttpStatusCode StatusCode)> TryFetchLatestFromGitHubApiAsync(
         CancellationToken cancellationToken)
@@ -708,7 +557,7 @@ public sealed class AppUpdateService
         _ => new AppUpdateException($"更新を確認できませんでした（HTTP {(int)status}）。"),
     };
 
-    private static void DefaultStartProcess(ProcessStartInfo startInfo)
+    internal static void DefaultStartProcess(ProcessStartInfo startInfo)
     {
         using var process = Process.Start(startInfo);
         if (process is null)
@@ -744,13 +593,6 @@ public sealed class AppUpdateService
         return false;
     }
 
-    private static string ResolveWindowsPowerShellPath()
-    {
-        string systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
-        string fullPath = Path.Combine(systemDir, "WindowsPowerShell", "v1.0", "powershell.exe");
-        return File.Exists(fullPath) ? fullPath : "powershell.exe";
-    }
-
     private static string NormalizeDirectoryPath(string path) =>
         TrimTrailingSlashUnlessRoot(Path.GetFullPath(path));
 
@@ -762,8 +604,6 @@ public sealed class AppUpdateService
             ? full
             : full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
-
-    private static string EscapePowerShellSingleQuoted(string value) => value.Replace("'", "''");
 
     private static void TryDeleteFile(string path)
     {

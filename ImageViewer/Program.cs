@@ -1,5 +1,6 @@
 ﻿using ImageViewer.Helpers;
 using ImageViewer.Helpers.Resident;
+using ImageViewer.Helpers.Update;
 using System.IO;
 
 namespace ImageViewer;
@@ -20,6 +21,10 @@ public static class Program
 #endif
         args = ResolveRelativePath(args);
         LeaveLaunchDirectory();
+#if !STORE_BUILD
+        // ポータブル版の更新が途中で止まっていたら、ほかの部品を読み込む前に元へ戻します。
+        if (InterruptedUpdate.TryRestore(AppContext.BaseDirectory, args, AppUpdateService.DefaultStartProcess)) return 0;
+#endif
         if (ResidentProtocol.TryForward(args)) return 0;
 
         // 画像のデコードを、WPF とウィンドウの準備と並行して始めます。

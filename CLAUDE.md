@@ -88,6 +88,12 @@ PaddleOCR-VL-1.6は、コミュニティによるQ4_K_MのGGUFを、llama.cppの
 
 既定のアプリを変更するのは、インストーラーで明示的に選択した形式だけです。サイレントインストールでは変更しません。`CheckAssociations.ps1`は静的検証なので、実際のWindowsで既定のアプリが変わることまでは確認しません。
 
+## アプリの更新のスクリプト
+
+更新は、終了したアプリに代わって Windows PowerShell 5.1 のスクリプトが適用します（`Helpers/Update/AppUpdateService.Scripts.cs`）。スクリプトへ渡す文字列は、必ず`AppendScriptVariable`（Base64）で書いてください。検証は、値を変えても Base64 以外の部分が変わらないことを確かめます。
+
+ポータブル版は、アプリのフォルダーの`.update`へ新しいファイルを写し終えてから入れ替えます。入れ替えの前に`journal.txt`（記録）、`restore.ps1`、「更新を元に戻す.cmd」を置き、終わると記録を最初に消します。記録が残っていれば途中で止まったと判断し、`Program.Main`が`InterruptedUpdate.TryRestore`で元に戻してから開き直します。`.update/lock`を開いたままのプロセスがある間は、更新か復元の最中とみなします。スクリプトを単体で動かす検証では、`showMessages: false`を渡してください。渡さないと、確認のダイアログで止まることがあります。
+
 ## Microsoft Store 版（MSIX）
 
 `-p:Distribution=Store`でビルドすると`STORE_BUILD`が定義され、`AppEdition.IsStore`が真になります。`Helpers/Associations/`はソースごと外し、GitHub Releasesの更新確認は`AppEdition`で止めます。常駐の通信の名前も`ImageViewer.Store.*`に変えます。サインイン時の常駐は、HKCUのRunの代わりにMSIXのスタートアップ タスク（`StoreStartupTask`）を使い、その起動では引数を`--resident`に置き換えます（`Program.Main`）。MSIXは`packaging/msix/build-msix.ps1`で作ります（`dist/msix/`）。ViewerChecksは通常の構成だけで実行します。違いと手順は`docs/DISTRIBUTION.md`にまとめています。

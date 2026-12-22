@@ -36,6 +36,10 @@ internal static class UpdateChecks
         yield return Case("a download without a SHA-256 digest is refused before it starts", MissingDigestAsync);
         yield return Case("cleanup keeps files that another window is still using", CleanupAsync);
         yield return Case("portable update replaces every file or none, and reopens the image", PortableScriptAsync);
+        yield return Case("update scripts keep every value separate from the commands", ScriptValuesAsync);
+        yield return Case("updates work when folder and file names contain symbols", SymbolNamesAsync);
+        yield return Case("an interrupted portable update is restored at the next start or by the user", InterruptedUpdateAsync);
+        yield return Case("a failed restore keeps the original files and can be tried again", BrokenRestoreAsync);
         yield return Case("installer update reopens the app and reports a failed setup", InstallerScriptAsync);
         yield return Case("update view model, settings persistence, and WPF banner/settings UI", ViewModelAndUiAsync);
     }
@@ -288,14 +292,14 @@ internal static class UpdateChecks
         string installerContent = File.ReadAllText(installerScript, Encoding.UTF8);
         Check(installerContent.Contains("$parentPid = 4242", StringComparison.Ordinal)
             && installerContent.Contains("/SILENT /CLOSEAPPLICATIONS /NORESTART", StringComparison.Ordinal)
-            && installerContent.Contains("アプリ''フォルダー", StringComparison.Ordinal)
-            && installerContent.Contains("画像''1.png", StringComparison.Ordinal),
-            "installer script escapes quotes, waits for parent PID, runs silent Inno Setup, and reopens the image");
+            && installerContent.Contains(EncodeForScript(japaneseAppDir), StringComparison.Ordinal)
+            && installerContent.Contains(EncodeForScript(sampleImage), StringComparison.Ordinal),
+            "installer script waits for parent PID, runs silent Inno Setup, and reopens the image");
 
         string portableScript = service.LaunchUpdateInstall(nestedZipPath, AppInstallKind.Portable, sampleImage);
         Check(File.Exists(portableScript) && launched.Count == 2, "portable update extracts and launches a script");
         string portableContent = File.ReadAllText(portableScript, Encoding.UTF8);
-        Check(portableContent.Contains("アプリ''フォルダー", StringComparison.Ordinal), "portable script targets the app directory");
+        Check(portableContent.Contains(EncodeForScript(japaneseAppDir), StringComparison.Ordinal), "portable script targets the app directory");
         Check(launched.All(info => info.WorkingDirectory == fixture.DownloadDirectory), "update scripts do not run in the app directory");
 
         // ポータブル版は、同じフォルダーのアプリがほかに動いているときは始めません。
@@ -307,7 +311,231 @@ internal static class UpdateChecks
         try { busy.LaunchUpdateInstall(nestedZipPath, AppInstallKind.Portable); }
         catch (AppUpdateException ex) { refused = ex.Message.Contains("2 個", StringComparison.Ordinal); }
         Check(refused, "a portable update asks to close the other windows first");
+
+        // 作業用フォルダーへ写すとパスが長くなりすぎる場所では、始める前に理由を知らせ、展開したファイルを残しません。
+        string deep = Path.Combine(fixture.RootDirectory, new string('d', Math.Max(1, 250 - fixture.RootDirectory.Length)));
+        var tooDeep = new AppUpdateService("Ringoacid/image-viewer", new Version(1, 6, 0, 0),
+            deep, Path.Combine(fixture.RootDirectory, "deep-dl"), new HttpClient(new MockHttpHandler(_ => throw new HttpRequestException("must not download"))),
+            startProcess: _ => throw new InvalidOperationException("must not start"), detectInstallerDirectory: _ => false);
+        string reason = "";
+        try { tooDeep.LaunchUpdateInstall(nestedZipPath, AppInstallKind.Portable); }
+        catch (AppUpdateException ex) { reason = ex.Message; }
+        Check(reason.Contains("浅い場所", StringComparison.Ordinal) && Directory.GetDirectories(tooDeep.DownloadDirectory).Length == 0,
+            "a folder that is too deep is explained before the update starts");
         return Task.CompletedTask;
+    }
+
+    private static string EncodeForScript(string value) => Convert.ToBase64String(Encoding.Unicode.GetBytes(value));
+
+    /// <summary>スクリプトの中で意味を持つ文字。ファイル名に使えないものも、値としては試します。</summary>
+    private static readonly string[] ScriptSymbols =
+    [
+        "'", "''", "\u2018", "\u2019", "\u201A", "\u201B", "\u201C", "\u201D", "\u201E", "\"", "`", "`n", "$", "$()", "${}", "@", "@'", "#", "%", "%TEMP%", "^", "!",
+        ";", "&", "&&", "|", ",", "(", ")", "{", "}", "[", "]", "[a-z]", "~", "=", "--", "-x", " ", "\u3000", "\u00A0", "\u2028", "\u0085", "\r", "\n", "\r\n", "\t", "é", "日本語", "😀",
+    ];
+
+    private static async Task ScriptValuesAsync(UpdateFixture fixture)
+    {
+        // 値を変えても、値を入れる場所の Base64 以外は 1 文字も変わりません。
+        string marker = Path.Combine(fixture.RootDirectory, "marker.txt");
+        var values = ScriptSymbols.SelectMany(symbol => new[] { symbol, $"a{symbol}b", $"{symbol}; [IO.File]::WriteAllText('{marker}', 'x') #{symbol}" }).ToArray();
+        string Fixed(string script)
+        {
+            string text = System.Text.RegularExpressions.Regex.Replace(script, "FromBase64String\\('[A-Za-z0-9+/=]*'\\)", "FromBase64String()");
+            return text;
+        }
+        string[] Build(string value) =>
+        [
+            AppUpdateService.BuildInstallerUpdateScript(1, value, @"C:\" + value, value, value, value),
+            AppUpdateService.BuildPortableUpdateScript(1, @"C:\" + value, value, value, @"C:\" + value, value, value, value),
+            AppUpdateService.BuildRestoreScript(value),
+        ];
+        string[] expected = [.. Build("plain").Select(Fixed)];
+        foreach (string value in values)
+            Check(Build(value).Select(Fixed).SequenceEqual(expected), $"the script does not depend on the value: {value}");
+
+        // Windows PowerShell が、すべての値を元のとおりに読み戻します。
+        var script = new StringBuilder("$ErrorActionPreference = 'Stop'\r\n$values = New-Object 'System.Collections.Generic.List[string]'\r\n");
+        foreach (string value in values)
+        {
+            AppUpdateService.AppendScriptVariable(script, "value", value);
+            script.AppendLine("$values.Add([System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($value)))");
+        }
+        string output = Path.Combine(fixture.RootDirectory, "values.txt");
+        AppUpdateService.AppendScriptVariable(script, "output", output);
+        script.AppendLine("[System.IO.File]::WriteAllLines($output, $values)");
+        string path = Path.Combine(fixture.RootDirectory, "values.ps1");
+        File.WriteAllText(path, script.ToString(), new UTF8Encoding(true));
+        await RunScriptAsync(path);
+        Check(File.ReadAllLines(output).SequenceEqual(values.Select(EncodeForScript)), "every value survives the script unchanged");
+        Check(!File.Exists(marker), "no value runs as a command");
+    }
+
+    private static async Task SymbolNamesAsync(UpdateFixture fixture)
+    {
+        // ファイル名に使える記号をすべて含む名前を、アプリのフォルダー、ダウンロード先（ユーザー名を含む場所）、画像に使い、
+        // アプリと同じ手順でスクリプトを作って実行します。
+        string recorder = BuildRecorder(fixture.RootDirectory);
+        string hostile = "a'\u2018\u2019\u201A\u201B\u201C`$(ni $HOME);&^%TEMP%!#[1]{}@,=~ b";
+        string[] names = ["Bob\u2019s", "\u2018; ni x #", hostile];
+        await Task.WhenAll(names.Select(async (name, index) =>
+        {
+            string root = Path.Combine(fixture.RootDirectory, $"{index}");
+            string appDirectory = Path.Combine(root, "app" + name);
+            Directory.CreateDirectory(appDirectory);
+            File.Copy(recorder, Path.Combine(appDirectory, "ImageViewer.exe"));
+            File.WriteAllText(Path.Combine(appDirectory, "a.dll"), "old");
+            string image = Path.Combine(root, name + ".png");
+            File.WriteAllBytes(image, [1]);
+            string launched = Path.Combine(appDirectory, "launched.txt");
+            foreach (var kind in new[] { AppInstallKind.Portable, AppInstallKind.Installer })
+            {
+                File.Delete(launched);
+                ProcessStartInfo? started = null;
+                int exited = ExitedProcessId();
+                var service = new AppUpdateService("Ringoacid/image-viewer", new Version(1, 6, 0, 0), appDirectory, Path.Combine(root, "up" + name),
+                    new HttpClient(new MockHttpHandler(_ => throw new HttpRequestException("must not connect"))),
+                    startProcess: info => started = info, detectInstallerDirectory: _ => kind == AppInstallKind.Installer,
+                    getCurrentProcessId: () => exited, countOtherInstances: _ => 0);
+                Directory.CreateDirectory(service.DownloadDirectory);
+                string package = Path.Combine(service.DownloadDirectory, kind == AppInstallKind.Installer ? "setup.exe" : "package.zip");
+                if (kind == AppInstallKind.Installer) File.Copy(recorder, package);
+                else
+                {
+                    using var archive = ZipFile.Open(package, ZipArchiveMode.Create);
+                    archive.CreateEntryFromFile(recorder, "ImageViewer.exe");
+                    using var writer = new StreamWriter(archive.CreateEntry("a.dll").Open());
+                    writer.Write("new");
+                }
+                service.LaunchUpdateInstall(package, kind, image);
+                await RunAsync(started!);
+                string failure = Path.Combine(service.DownloadDirectory, "last-update-failure.txt");
+                Check(!File.Exists(failure), $"{kind}, {name}: {(File.Exists(failure) ? File.ReadAllText(failure) : "")}");
+                await WaitAsync(() => File.Exists(launched) && !AnyRecorderRunning(appDirectory), $"{kind}, {name}: the app was not reopened");
+                Check(File.ReadAllText(launched) == $"1|{image}", $"{kind}, {name}: the image is reopened");
+                Check(File.ReadAllText(Path.Combine(appDirectory, "a.dll")) == "new", $"{kind}, {name}: the files are replaced");
+                if (kind == AppInstallKind.Installer)
+                    Check(File.ReadAllText(Path.Combine(service.DownloadDirectory, "launched.txt")).EndsWith($"|/DIR={appDirectory}", StringComparison.Ordinal),
+                        $"{name}: setup receives the app folder");
+            }
+            Check(Directory.GetFileSystemEntries(appDirectory).Length == 3, $"{name}: nothing else is created in the app folder");
+        }));
+    }
+
+    private static async Task InterruptedUpdateAsync(UpdateFixture fixture)
+    {
+        // 入れ替えの途中でスクリプトを強制終了し、次の起動と、利用者のダブルクリックの両方で元に戻します。
+        string recorder = BuildRecorder(fixture.RootDirectory);
+        string image = Path.Combine(fixture.RootDirectory, "画像 3.png");
+        File.WriteAllBytes(image, [1]);
+        string[] files = [.. Enumerable.Range(0, 60).Select(index => $"file{index:00}.dll")];
+        await Task.WhenAll(new[] { 0, 1, 30, 59, 60 }.SelectMany(stop => new[] { (stop, true), (stop, false) }).Select(async test =>
+        {
+            var (stop, byApp) = test;
+            string root = Path.Combine(fixture.RootDirectory, $"stop {stop} {byApp}");
+            string appDirectory = Path.Combine(root, "app\u2019s & 100%");
+            string source = Path.Combine(root, "staging", "new");
+            string failure = Path.Combine(root, "failure.txt"), script = Path.Combine(root, "apply.ps1"), launched = Path.Combine(appDirectory, "launched.txt");
+            foreach (string directory in new[] { appDirectory, source })
+            {
+                Directory.CreateDirectory(directory);
+                File.Copy(recorder, Path.Combine(directory, "ImageViewer.exe"));
+                foreach (string file in files) File.WriteAllText(Path.Combine(directory, file), directory == source ? "new" : "old");
+            }
+            Directory.CreateDirectory(Path.Combine(source, "sub"));
+            File.WriteAllText(Path.Combine(source, "sub", "added.dll"), "new");
+            // stop 個目のファイルを動かした直後（元のファイルを退避し、新しいファイルを置く前）に、プロセスを止めます。
+            string content = AppUpdateService.BuildPortableUpdateScript(ExitedProcessId(), source, Path.Combine(root, "staging"), Path.Combine(root, "p.zip"),
+                appDirectory, image, script, failure, showMessages: false);
+            const string swap = "            Move-File ([System.IO.Path]::Combine($newRoot, $relative)) $target";
+            Check(content.Split(swap).Length == 2, "the script has one place that puts new files");
+            content = content.Replace(swap, $"            if ($relative -eq '{(stop < 60 ? files[stop] : @"sub\added.dll")}') {{ [System.Diagnostics.Process]::GetCurrentProcess().Kill() }}\r\n" + swap);
+            File.WriteAllText(script, content, new UTF8Encoding(true));
+            using (var process = Process.Start(AppUpdateService.CreateScriptStartInfo(script, root))!) await process.WaitForExitAsync();
+
+            string command = Path.Combine(appDirectory, AppUpdateService.RestoreCommandName), work = Path.Combine(appDirectory, AppUpdateService.WorkDirectoryName);
+            Check(File.Exists(command) && File.Exists(Path.Combine(work, AppUpdateService.JournalName)) && !File.Exists(launched), "the interrupted update is recorded");
+            Check(stop == 60 || !File.Exists(Path.Combine(appDirectory, files[stop])), "the update really stopped halfway");
+            InterruptedUpdate.Cleanup(appDirectory);
+            Check(File.Exists(command) && Directory.Exists(Path.Combine(work, "old")), "cleanup keeps the original files");
+
+            if (byApp)
+            {
+                // 復元の途中でもう一度止まっても、続きから戻せます。
+                string restore = Path.Combine(work, AppUpdateService.RestoreScriptName), full = File.ReadAllText(restore);
+                string line = "if ($saved) { Move-File $old $target }";
+                Check(full.Contains(line, StringComparison.Ordinal), "the restore script puts the original files back");
+                string interrupted = Path.Combine(work, "restore-interrupted.ps1");
+                File.WriteAllText(interrupted, full.Replace(line, "if ($saved) { [System.Diagnostics.Process]::GetCurrentProcess().Kill() }"), new UTF8Encoding(true));
+                using (var process = Process.Start(AppUpdateService.CreateScriptStartInfo(interrupted, root))!) await process.WaitForExitAsync();
+
+                using (new FileStream(Path.Combine(work, AppUpdateService.LockName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    Check(InterruptedUpdate.TryRestore(appDirectory, [image], _ => throw new InvalidOperationException("must not start")),
+                        "a start during an update leaves the files to the update");
+                ProcessStartInfo? started = null;
+                Check(InterruptedUpdate.TryRestore(appDirectory, [image], info => started = info), "the next start restores the files");
+                await RunAsync(started!);
+            }
+            else
+            {
+                var info = new ProcessStartInfo(command) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = root };
+                using var process = Process.Start(info)!;
+                await process.WaitForExitAsync();
+            }
+            await WaitAsync(() => File.Exists(launched) && !AnyRecorderRunning(appDirectory), "the original app was not reopened");
+            Check(File.ReadAllText(launched) == (byApp ? $"1|{image}" : "0|"), "the image given at startup is opened after the restore");
+            Check(files.All(file => File.ReadAllText(Path.Combine(appDirectory, file)) == "old") && !File.Exists(Path.Combine(appDirectory, "sub", "added.dll")),
+                "every file returns to the original version");
+            Check(!File.Exists(command) && !Directory.Exists(work), "the restore leaves no work files");
+            Check(File.ReadAllText(failure).Contains("元のバージョンに戻しました", StringComparison.Ordinal), "the restore is explained at the next start");
+            Check(!InterruptedUpdate.TryRestore(appDirectory, [image], _ => throw new InvalidOperationException("must not start")), "an ordinary start is not affected");
+        }));
+
+        // 入れ替えが終わった後に残ったフォルダーは、次に開いたウィンドウが片付けます。使用中なら残します。
+        string leftover = Path.Combine(fixture.AppDirectory, AppUpdateService.WorkDirectoryName);
+        Directory.CreateDirectory(Path.Combine(leftover, "old"));
+        string leftoverLock = Path.Combine(leftover, AppUpdateService.LockName);
+        using (new FileStream(leftoverLock, FileMode.Create, FileAccess.ReadWrite, FileShare.None)) InterruptedUpdate.Cleanup(fixture.AppDirectory);
+        Check(Directory.Exists(leftover), "a running update is not cleaned up");
+        InterruptedUpdate.Cleanup(fixture.AppDirectory);
+        Check(!Directory.Exists(leftover), "a finished update is cleaned up");
+    }
+
+    private static async Task BrokenRestoreAsync(UpdateFixture fixture)
+    {
+        // 元に戻す処理も失敗したときは、記録と元のファイルを残し、混ざったアプリを開きません。原因がなくなれば戻せます。
+        string appDirectory = Path.Combine(fixture.RootDirectory, "app"), source = Path.Combine(fixture.RootDirectory, "staging", "new");
+        string failure = Path.Combine(fixture.RootDirectory, "failure.txt"), script = Path.Combine(fixture.RootDirectory, "apply.ps1");
+        string recorder = BuildRecorder(fixture.RootDirectory);
+        foreach (string directory in new[] { appDirectory, source })
+        {
+            Directory.CreateDirectory(directory);
+            File.Copy(recorder, Path.Combine(directory, "ImageViewer.exe"));
+            foreach (string file in new[] { "a.dll", "b.dll" }) File.WriteAllText(Path.Combine(directory, file), directory == source ? "new" : "old");
+        }
+        string content = AppUpdateService.BuildPortableUpdateScript(ExitedProcessId(), source, Path.Combine(fixture.RootDirectory, "staging"),
+            Path.Combine(fixture.RootDirectory, "p.zip"), appDirectory, null, script, failure, showMessages: false);
+        const string swap = "            Move-File ([System.IO.Path]::Combine($newRoot, $relative)) $target";
+        // a.dll を入れ替えた後、退避した元の a.dll を開いたままにして、b.dll の入れ替えを失敗させます。
+        content = content.Replace(swap, "            if ($relative -eq 'b.dll') { $held = [System.IO.File]::Open([System.IO.Path]::Combine($oldRoot, 'a.dll'), 'Open', 'Read', 'None'); throw 'stopped' }\r\n" + swap);
+        File.WriteAllText(script, content, new UTF8Encoding(true));
+        await RunScriptAsync(script);
+        Check(!File.Exists(Path.Combine(appDirectory, "launched.txt")), "a mixed app is not opened");
+        Check(File.Exists(Path.Combine(appDirectory, AppUpdateService.RestoreCommandName)), "the user can still restore the app");
+        ProcessStartInfo? started = null;
+        Check(InterruptedUpdate.TryRestore(appDirectory, [], info => started = info), "the next start tries again");
+        await RunAsync(started!);
+        await WaitAsync(() => File.Exists(Path.Combine(appDirectory, "launched.txt")) && !AnyRecorderRunning(appDirectory), "the restored app was not opened");
+        Check(new[] { "a.dll", "b.dll" }.All(file => File.ReadAllText(Path.Combine(appDirectory, file)) == "old"), "the second try restores every file");
+    }
+
+    private static async Task RunAsync(ProcessStartInfo startInfo)
+    {
+        startInfo.RedirectStandardError = true;
+        using var process = Process.Start(startInfo)!;
+        string error = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Check(process.ExitCode == 0 && error.Length == 0, $"the script ran without errors: {error}");
     }
 
     private static async Task MissingDigestAsync(UpdateFixture fixture)
@@ -393,7 +621,7 @@ internal static class UpdateChecks
             File.WriteAllText(zip, "zip");
             string script = Path.Combine(fixture.RootDirectory, "apply.ps1");
             File.WriteAllText(script, AppUpdateService.BuildPortableUpdateScript(ExitedProcessId(), source, staging, zip, appDirectory, image,
-                script, failure, waitSeconds), new UTF8Encoding(true));
+                script, failure, waitSeconds, showMessages: false), new UTF8Encoding(true));
             await RunScriptAsync(script);
             Check(!File.Exists(script) && !Directory.Exists(staging), "the script removes its temporary files");
             return zip;

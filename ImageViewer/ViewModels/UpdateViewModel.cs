@@ -99,7 +99,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
         this.service = service;
         this.openUrl = openUrl;
         if (service.TakeLastFailure() is { } reason)
-            failureMessage = $"前回の更新を適用できませんでした。元のバージョンのまま起動しています。 {reason}";
+            failureMessage = $"前回の更新を適用できませんでした。 {reason}";
         // 前回の更新で残った一時ファイルがあれば静かに片付けます。
         try { service.CleanupOldDownloads(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
