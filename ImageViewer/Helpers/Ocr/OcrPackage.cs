@@ -190,6 +190,9 @@ public sealed class OcrPackage
         return client;
     });
 
+    /// <summary>一時ファイルを、使い終わったとみなすまでの時間。取得中のファイルは書き込むたびに新しくなります。</summary>
+    internal static readonly TimeSpan TemporaryFileRetention = TimeSpan.FromHours(6);
+
     /// <summary>
     /// 古い構成のフォルダーと、前回のプロセスで削除しきれなかったフォルダーを削除します。
     /// ONNX Runtime を読み込む前に呼び出します。
@@ -207,10 +210,13 @@ public sealed class OcrPackage
                 continue;
             }
             // 取得の途中で終了したときの一時ファイルと、認識のために書き出した画像を残しません。
-            foreach (var temporaryPath in Directory.EnumerateFiles(directory, "*.tmp"))
-                TryDeleteFile(temporaryPath);
-            foreach (var inputPath in Directory.EnumerateFiles(directory, $"{VlInputFilePrefix}*"))
-                TryDeleteFile(inputPath);
+            // ほかのウィンドウが取得・認識に使っている間は消さないよう、しばらく変わっていないものだけを削除します。
+            var threshold = DateTime.UtcNow - TemporaryFileRetention;
+            foreach (var path in Directory.EnumerateFiles(directory, "*.tmp")
+                .Concat(Directory.EnumerateFiles(directory, $"{VlInputFilePrefix}*")))
+            {
+                if (File.GetLastWriteTimeUtc(path) <= threshold) TryDeleteFile(path);
+            }
         }
     }
 
