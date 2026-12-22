@@ -12,6 +12,7 @@ namespace ImageViewer.Helpers;
 /// <summary>GIF/WebP の表示時間を読み、使用するフレームをメモリの上限内で合成します。</summary>
 public static class ViewerImageDecoder
 {
+    private const byte GifTrailer = 0x3B;
     private const int MaximumFrames = 10_000;
     private const long MaximumCanvasBytes = 64L * 1024 * 1024;
     private const long EagerDecodeBytes = 32L * 1024 * 1024;
@@ -26,6 +27,7 @@ public static class ViewerImageDecoder
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         Span<byte> signature = stackalloc byte[12];
         AnimationMetadata? metadata = null;
+        bool gifTrailerIsMissing = false;
         if (stream.Length >= signature.Length)
         {
             stream.ReadExactly(signature);
@@ -33,7 +35,7 @@ public static class ViewerImageDecoder
             {
                 CheckEncodedSize(stream.Length);
                 stream.Position = 0;
-                try { metadata = ReadGifMetadata(stream); }
+                try { metadata = ReadGifMetadata(stream, out gifTrailerIsMissing); }
                 catch (EndOfStreamException) { throw InvalidAnimation(); }
             }
             else if (signature[..4].SequenceEqual("RIFF"u8) && signature[8..12].SequenceEqual("WEBP"u8))
@@ -53,7 +55,7 @@ public static class ViewerImageDecoder
         {
             stream.Position = 0;
             // 圧縮データだけをコピーし、再生中に元ファイルをロックし続けないようにします。
-            data = SKData.Create(stream) ?? throw InvalidAnimation();
+            data = (gifTrailerIsMissing ? SKData.CreateCopy(ReadWithGifTrailer(stream)) : SKData.Create(stream)) ?? throw InvalidAnimation();
             frames = new SkiaAnimationFrames(data, metadata);
             data = null; // 所有権をフレームコレクションへ移します。
             _ = frames[0]; // 初回読み込みのエラーは、ファイルを開く段階で報告します。
@@ -85,9 +87,41 @@ public static class ViewerImageDecoder
         if (TryDecodeEightBitPng(path, shareFile, out var png))
             return new DecodedViewerImage([png!], [TimeSpan.FromMilliseconds(100)]);
 
-        using var mat = shareFile ? OpenCvWpfHelper.LoadSharedImage(path) : OpenCvWpfHelper.LoadImage(path);
+        using var loaded = shareFile ? OpenCvWpfHelper.LoadSharedImage(path) : OpenCvWpfHelper.LoadImage(path);
+        using var repaired = loaded.Empty() ? DecodeGifWithoutTrailer(path) : null;
+        var mat = repaired ?? loaded;
         if (mat.Empty()) throw new IOException($"「{Path.GetFileName(path)}」の画像形式を読み込めません。");
         return new DecodedViewerImage([OpenCvWpfHelper.ToBitmapSource(mat)], [TimeSpan.FromMilliseconds(100)]);
+    }
+
+    /// <summary>
+    /// 終わりの印（トレーラー）がない GIF を読みます。フレームのデータがそろっていれば、印を補うだけで表示できます。
+    /// GIF でないときや、データが途中で切れているときは null を返します。
+    /// </summary>
+    private static OpenCvSharp.Mat? DecodeGifWithoutTrailer(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        Span<byte> signature = stackalloc byte[6];
+        if (stream.Length is < 13 or > MaximumEncodedBytes) return null;
+        stream.ReadExactly(signature);
+        if (!signature.SequenceEqual("GIF87a"u8) && !signature.SequenceEqual("GIF89a"u8)) return null;
+        stream.Position = 0;
+        try
+        {
+            _ = ReadGifMetadata(stream, out bool trailerIsMissing);
+            if (!trailerIsMissing) return null;
+        }
+        catch (IOException) { return null; }
+        return OpenCvSharp.Cv2.ImDecode(ReadWithGifTrailer(stream), OpenCvSharp.ImreadModes.Unchanged);
+    }
+
+    private static byte[] ReadWithGifTrailer(Stream stream)
+    {
+        byte[] data = new byte[checked((int)stream.Length + 1)];
+        stream.Position = 0;
+        stream.ReadExactly(data, 0, data.Length - 1);
+        data[^1] = GifTrailer;
+        return data;
     }
 
     private static bool TryDecodeEightBitPng(string path, bool shareFile, out BitmapSource? image)
@@ -139,8 +173,10 @@ public static class ViewerImageDecoder
         }
     }
 
-    private static AnimationMetadata ReadGifMetadata(Stream stream)
+    /// <param name="trailerIsMissing">最後のフレームまで読めて、終わりの印だけがないとき true。</param>
+    private static AnimationMetadata ReadGifMetadata(Stream stream, out bool trailerIsMissing)
     {
+        trailerIsMissing = false;
         using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: true);
         Skip(stream, 6);
         int width = reader.ReadUInt16(), height = reader.ReadUInt16();
@@ -154,7 +190,7 @@ public static class ViewerImageDecoder
         {
             switch (reader.ReadByte())
             {
-                case 0x3B: // Trailer
+                case GifTrailer:
                     if (metadata.Durations.Count == 0) throw InvalidAnimation();
                     return metadata;
                 case 0x21: // Extension
@@ -206,7 +242,10 @@ public static class ViewerImageDecoder
                     throw InvalidAnimation();
             }
         }
-        throw InvalidAnimation();
+        // 多くのブラウザーと同じく、フレームがそろっていて終わりの印だけがない GIF も表示します。
+        if (metadata.Durations.Count == 0) throw InvalidAnimation();
+        trailerIsMissing = true;
+        return metadata;
     }
 
     private static AnimationMetadata? ReadWebPMetadata(Stream stream)
@@ -316,7 +355,8 @@ public static class ViewerImageDecoder
         {
             int count = Durations.Count + 1;
             long canvasBytes = (long)Width * Height * 4;
-            if (count > MaximumFrames || canvasBytes > MaximumCanvasBytes)
+            // 1 フレームだけの画像は、アニメーションではなく静止画として読み込むため、この上限を適用しません。
+            if (count > MaximumFrames || (count > 1 && canvasBytes > MaximumCanvasBytes))
                 throw new IOException("アニメーション画像が大きすぎます（上限 10,000 フレーム、1 フレーム 64 MB）。先頭フレームのみの表示で開いてください。");
             Durations.Add(TimeSpan.FromMilliseconds(durationMilliseconds <= 0 ? 100 : Math.Max(10, durationMilliseconds)));
         }

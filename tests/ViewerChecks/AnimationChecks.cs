@@ -134,6 +134,26 @@ internal static class AnimationChecks
             catch (IOException) { rejected = true; }
             Check(rejected, $"decoder rejects {Path.GetFileName(path)} before native canvas allocation");
         }
+        // 終わりの印だけがない GIF は、すべてのフレームを表示します。
+        string noTrailer = Path.Combine(fixture.RootDirectory, "終わりの印なし.gif");
+        File.WriteAllBytes(noTrailer, File.ReadAllBytes(fixture.Gif)[..^1]);
+        using (var decoded = ViewerImageDecoder.Decode(noTrailer))
+        {
+            Check(decoded.Frames.Count == 3, "a GIF without a trailer keeps every frame");
+            for (int i = 0; i < 3; i++) Pixel(decoded.Frames[i], 15, 11, FrameColors[i], "a GIF without a trailer shows its frames");
+        }
+        using (var first = ViewerImageDecoder.Decode(noTrailer, decodeAnimation: false))
+            Pixel(first.Frames[0], 0, 0, FrameColors[0], "a GIF without a trailer opens in first-frame mode");
+
+        // 1 フレームだけの GIF は、アニメーションの上限を超える大きさでも静止画として開きます。
+        string large = Path.Combine(fixture.RootDirectory, "大きな静止画.gif");
+        AnimationFixture.WriteDifferenceGif(large, 4200, 4200, 1, disposal: _ => 0);
+        using (var still = ViewerImageDecoder.Decode(large))
+        {
+            Check(!still.IsAnimated && still.Frames[0].PixelWidth == 4200, "a large single-frame GIF opens as a still image");
+            Pixel(still.Frames[0], 4199, 4199, FrameColors[0], "a large single-frame GIF shows its pixels");
+        }
+
         using var timing = ViewerImageDecoder.Decode(fixture.ShortTimingWebP);
         Check(timing.FrameDurations.Select(duration => duration.TotalMilliseconds).SequenceEqual(new double[] { 100, 10, 25 }),
             "zero frame delays use 100 ms and positive short delays clamp to 10 ms");
