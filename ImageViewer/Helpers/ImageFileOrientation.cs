@@ -50,7 +50,7 @@ internal static partial class ImageFileOrientation
         {
             ImageFormat.Jpeg => RotateJpeg(original, change),
             ImageFormat.Png => RotatePngOrApng(original, change, options, progress),
-            ImageFormat.Bmp => Reencode(original, change, new BmpBitmapEncoder()),
+            ImageFormat.Bmp => RotateBmp(original, change),
             ImageFormat.Gif => RotateGif(original, change, options, progress),
             ImageFormat.WebP => RotateWebP(original, change, options, progress),
             ImageFormat.Tiff => RotateTiff(original, change, options, out result),
@@ -304,6 +304,65 @@ internal static partial class ImageFileOrientation
     {
         if (little) BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(offset), value);
         else BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(offset), value);
+    }
+
+    /// <summary>
+    /// BMP を回転します。1 画素 32 ビットの BMP は、画素の値をそのまま並べ替えます。Windows のエンコーダーは 4 バイト目の透明度を
+    /// 書き出さず、失ってしまうためです。画素以外（ヘッダーの色の定義や ICC プロファイル）は変わりません。
+    /// </summary>
+    internal static byte[] RotateBmp(byte[] bmp, ImageOrientation change)
+    {
+        const int fileHeader = 14;
+        const uint noCompression = 0, bitFields = 3, alphaBitFields = 6;
+        if (bmp.Length < fileHeader + 40 || ReadUInt32(bmp, fileHeader, little: true) < 40) return Reencode(bmp, change, new BmpBitmapEncoder());
+        uint headerSize = ReadUInt32(bmp, fileHeader, little: true);
+        int bitsPerPixel = ReadUInt16(bmp, fileHeader + 14, little: true);
+        uint compression = ReadUInt32(bmp, fileHeader + 16, little: true);
+        if (bitsPerPixel != 32 || compression is not (noCompression or bitFields or alphaBitFields))
+        {
+            // V4 以降のヘッダーは、透明度に使うビットを記録できます。
+            if (bitsPerPixel == 16 && headerSize >= 56 && bmp.Length >= fileHeader + 56 && ReadUInt32(bmp, fileHeader + 52, little: true) != 0)
+                throw new OrientationSaveSkippedException("透明度のある 16 ビットの BMP は、透明度を保てないため保存しません。");
+            return Reencode(bmp, change, new BmpBitmapEncoder());
+        }
+
+        int width = BinaryPrimitives.ReadInt32LittleEndian(bmp.AsSpan(fileHeader + 4));
+        int signedHeight = BinaryPrimitives.ReadInt32LittleEndian(bmp.AsSpan(fileHeader + 8));
+        long offset = ReadUInt32(bmp, 10, little: true);
+        long height = Math.Abs((long)signedHeight);
+        if (width <= 0 || height is 0 or > int.MaxValue || offset < fileHeader + headerSize || offset + 4 * height * width > bmp.Length)
+            throw new InvalidDataException("BMP のデータが不正なため、向きを保存できません。");
+
+        byte[] result = (byte[])bmp.Clone();
+        int columns = width, rows = (int)height;
+        bool swap = change.SwapsDimensions, bottomUp = signedHeight > 0;
+        int newColumns = swap ? rows : columns, newRows = swap ? columns : rows;
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(fileHeader + 4), newColumns);
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(fileHeader + 8), bottomUp ? newRows : -newRows);
+        if (swap)
+        {
+            // 縦横が入れ替わる回転では、横と縦の解像度も入れ替えます。
+            bmp.AsSpan(fileHeader + 24, 4).CopyTo(result.AsSpan(fileHeader + 28));
+            bmp.AsSpan(fileHeader + 28, 4).CopyTo(result.AsSpan(fileHeader + 24));
+        }
+
+        // 移動先の位置は x と y の 1 次式になるため、原点と、x・y を 1 進めたときの差から求めます。
+        long Target(int x, int y)
+        {
+            var (tx, ty, _, _) = TransformRectangle(x, y, 1, 1, columns, rows, change);
+            return ((bottomUp ? newRows - 1 - ty : ty) * (long)newColumns) + tx;
+        }
+        long origin = Target(0, 0);
+        long stepX = columns > 1 ? Target(1, 0) - origin : 0, stepY = rows > 1 ? Target(0, 1) - origin : 0;
+        var source = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(bmp.AsSpan((int)offset, checked(4 * rows * columns)));
+        var target = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(result.AsSpan((int)offset, checked(4 * rows * columns)));
+        for (int y = 0; y < rows; y++)
+        {
+            var row = source.Slice((bottomUp ? rows - 1 - y : y) * columns, columns);
+            long index = origin + stepY * y;
+            for (int x = 0; x < row.Length; x++, index += stepX) target[(int)index] = row[x];
+        }
+        return result;
     }
 
     /// <summary>画素を Windows のエンコーダーで保存し直します。ビット深度、パレット、透明度はそのまま保ちます。</summary>

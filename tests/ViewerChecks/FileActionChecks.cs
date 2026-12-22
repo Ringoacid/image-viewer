@@ -269,6 +269,27 @@ internal static partial class FileActionChecks
         ImageFileOrientation.Apply(bmpPath, ImageOrientation.Identity.RotateCounterclockwise());
         CheckPixels(Pixels(DecodeWic(File.ReadAllBytes(bmpPath))), RotateCounterclockwise(bmpBefore), "BMP pixels and alpha are rotated exactly");
 
+        // Windows のデコーダーが透明度を読まない 32 ビットの BMP でも、4 バイト目を含む画素の値と、ヘッダーの残りをそのまま保ちます。
+        foreach (int headerSize in new[] { 40, 108, 124 })
+            foreach (bool bottomUp in new[] { true, false })
+                foreach (var change in new[] { ImageOrientation.Identity.RotateClockwise(), ImageOrientation.Identity.FlipHorizontal().RotateCounterclockwise(),
+                    ImageOrientation.Identity.FlipVertical() })
+                {
+                    string label = $"BMP header {headerSize}, bottom-up {bottomUp}, {change}";
+                    var raw = Pixels(rgba);
+                    byte[] bmp = AlphaBmp(raw, headerSize, bottomUp);
+                    File.WriteAllBytes(bmpPath, bmp);
+                    ImageFileOrientation.Apply(bmpPath, change);
+                    byte[] actual = File.ReadAllBytes(bmpPath), expected = AlphaBmp(Reference(raw, change), headerSize, bottomUp, change.SwapsDimensions);
+                    Check(actual.AsSpan().SequenceEqual(expected), $"{label}: every byte including alpha is kept");
+                }
+        byte[] shortAlpha = AlphaBmp(Pixels(rgba), 108, bottomUp: true);
+        shortAlpha[14 + 14] = 16;
+        File.WriteAllBytes(bmpPath, shortAlpha);
+        await ExpectAsync<OrientationSaveSkippedException>(() => ImageFileOrientation.Apply(bmpPath, ImageOrientation.Identity.RotateClockwise()),
+            "a 16-bit BMP with alpha");
+        Check(File.ReadAllBytes(bmpPath).SequenceEqual(shortAlpha), "a skipped BMP is unchanged");
+
         // 保存中の置換で、ファイルの作成日時を引き継ぎます。
         string pngPath = Path.Combine(fixture.ImageDirectory, "作成日時.png");
         File.WriteAllBytes(pngPath, png);
@@ -277,6 +298,38 @@ internal static partial class FileActionChecks
         ImageFileOrientation.Apply(pngPath, ImageOrientation.Identity.RotateClockwise());
         Check(File.GetCreationTimeUtc(pngPath) == created, "replacing the file keeps its creation time");
         CheckPixels(Pixels(DecodeWic(File.ReadAllBytes(pngPath))), RotateClockwise(before), "the saved PNG file is rotated");
+    }
+
+    /// <summary>透明度のビットを記録した 32 ビットの BMP を組み立てます。</summary>
+    private static byte[] AlphaBmp(uint[,] pixels, int headerSize, bool bottomUp, bool swapResolution = false)
+    {
+        int height = pixels.GetLength(0), width = pixels.GetLength(1), offset = 14 + headerSize + 6;
+        byte[] bmp = new byte[offset + 4 * width * height + 3];
+        "BM"u8.CopyTo(bmp);
+        void Write32(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(at), value);
+        Write32(2, (uint)bmp.Length);
+        Write32(10, (uint)offset);
+        Write32(14, (uint)headerSize);
+        Write32(18, (uint)width);
+        Write32(22, (uint)(bottomUp ? height : -height));
+        bmp[26] = 1;
+        bmp[28] = 32;
+        Write32(30, headerSize == 40 ? 0u : 3u);
+        Write32(34, (uint)(4 * width * height));
+        Write32(38, swapResolution ? 7000u : 3000u);
+        Write32(42, swapResolution ? 3000u : 7000u);
+        if (headerSize > 40)
+        {
+            Write32(54, 0x00FF0000);
+            Write32(58, 0x0000FF00);
+            Write32(62, 0x000000FF);
+            Write32(66, 0xFF000000);
+        }
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                Write32(offset + 4 * ((bottomUp ? height - 1 - y : y) * width + x), pixels[y, x]);
+        bmp[^1] = 0x5A; // 画素の後ろのデータも残します。
+        return bmp;
     }
 
     private static async Task InterruptedReplaceAsync(FileFixture fixture)
