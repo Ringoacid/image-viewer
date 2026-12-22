@@ -40,6 +40,7 @@ internal static partial class FileActionChecks
         yield return Case("GIF rotation keeps palette indices, frames, and extensions", GifAsync);
         yield return Case("APNG rotation keeps every frame, depth, and palette", ApngAsync);
         yield return Case("formats without metadata support are saved only when allowed", OpenCvFormatsAsync);
+        yield return Case("a replacement that fails halfway never loses the image", InterruptedReplaceAsync);
         yield return Case("automatic saving coalesces rotations and finishes on close", SaveLoopAsync);
         yield return Case("deleting moves to the next image and handles every outcome", DeleteAsync);
         yield return Case("keys, context menu, toolbar, and settings expose file actions", UiAsync);
@@ -276,6 +277,52 @@ internal static partial class FileActionChecks
         ImageFileOrientation.Apply(pngPath, ImageOrientation.Identity.RotateClockwise());
         Check(File.GetCreationTimeUtc(pngPath) == created, "replacing the file keeps its creation time");
         CheckPixels(Pixels(DecodeWic(File.ReadAllBytes(pngPath))), RotateClockwise(before), "the saved PNG file is rotated");
+    }
+
+    private static async Task InterruptedReplaceAsync(FileFixture fixture)
+    {
+        byte[] original = EncodeQuadrantJpeg();
+        string path = fixture.Write("途中で失敗.jpg", original);
+        string[] Leftovers() => Directory.GetFiles(fixture.ImageDirectory).Where(file => file != path).ToArray();
+        void Rotate() => ImageFileOrientation.Apply(path, ImageOrientation.Identity.RotateClockwise());
+        var replace = ImageFileOrientation.ReplaceFile;
+        try
+        {
+            // Windows の置換は、元のファイルを退避した後に失敗すると、元の場所に何も残しません（ERROR_UNABLE_TO_MOVE_REPLACEMENT_2）。
+            ImageFileOrientation.ReplaceFile = (source, destination, backup) =>
+            {
+                File.Move(destination, backup);
+                throw new IOException("moved the original away");
+            };
+            await ExpectAsync<IOException>(Rotate, "a replacement that moved the original away");
+            Check(File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(original), "the original image is restored");
+            Check(Leftovers().Length == 0, "nothing else remains after restoring");
+
+            // 元のファイルが消え、退避もされなかったときは、新しい内容を残します。
+            ImageFileOrientation.ReplaceFile = (_, destination, _) =>
+            {
+                File.Delete(destination);
+                throw new IOException("removed the original");
+            };
+            await ExpectAsync<IOException>(Rotate, "a replacement that removed the original");
+            Check(File.Exists(path) && ImageFileOrientation.ReadJpegOrientation(File.ReadAllBytes(path)) == 6, "the new image is kept");
+            Check(Leftovers().Length == 0, "nothing else remains after keeping the new image");
+
+            // 元の名前を別のものが使っていて戻せないときも、内容を消さず、場所を知らせます。
+            File.WriteAllBytes(path, original);
+            ImageFileOrientation.ReplaceFile = (_, destination, backup) =>
+            {
+                File.Move(destination, backup);
+                Directory.CreateDirectory(destination);
+                throw new IOException("the name is taken");
+            };
+            string message = "";
+            try { Rotate(); }
+            catch (IOException ex) { message = ex.Message; }
+            string kept = Leftovers().Single(file => file.EndsWith(".bak", StringComparison.Ordinal));
+            Check(message.Contains(kept, StringComparison.Ordinal) && File.ReadAllBytes(kept).SequenceEqual(original), $"the remaining copy is reported: {message}");
+        }
+        finally { ImageFileOrientation.ReplaceFile = replace; }
     }
 
     private static async Task SaveLoopAsync(FileFixture fixture)

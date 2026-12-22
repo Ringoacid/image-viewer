@@ -468,14 +468,23 @@ internal static partial class ImageFileOrientation
         return crc ^ 0xFFFFFFFF;
     }
 
+    /// <summary>ファイルの置き換え。引数は新しい内容、置き換える対象、元の内容の退避先です。検証では、途中で失敗する処理に差し替えます。</summary>
+    internal static Action<string, string, string> ReplaceFile { get; set; } =
+        (source, destination, backup) => File.Replace(source, destination, backup, ignoreMetadataErrors: true);
+
     /// <summary>
     /// 同じフォルダーの一時ファイルに書き込んでから置き換えます。途中で失敗しても元の画像は壊れません。
     /// 作成日時やアクセス権など、元のファイルの属性は Windows の置換処理で引き継ぎます。
     /// </summary>
+    /// <remarks>
+    /// Windows の置換処理は、元のファイルの名前を変えた後に失敗することがあります。元の内容の退避先を必ず指定し、
+    /// 元の場所にファイルがあると確かめるまで、一時ファイルも退避したファイルも消しません。
+    /// </remarks>
     private static void ReplaceContents(string path, ReadOnlyMemory<byte> contents)
     {
         string directory = Path.GetDirectoryName(path)!;
-        string temporaryPath = Path.Combine(directory, $"~{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        string prefix = Path.Combine(directory, $"~{Path.GetFileName(path)}.{Guid.NewGuid():N}");
+        string temporaryPath = prefix + ".tmp", backupPath = prefix + ".bak";
         try
         {
             using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -483,11 +492,31 @@ internal static partial class ImageFileOrientation
                 stream.Write(contents.Span);
                 stream.Flush(flushToDisk: true);
             }
-            File.Replace(temporaryPath, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            ReplaceFile(temporaryPath, path, backupPath);
+        }
+        catch (Exception ex) when (!File.Exists(path) && (File.Exists(backupPath) || File.Exists(temporaryPath)))
+        {
+            // 元の場所からファイルがなくなっています。退避した元の内容を戻し、それもなければ新しい内容を置きます。
+            string remaining = File.Exists(backupPath) ? backupPath : temporaryPath;
+            try { File.Move(remaining, path); }
+            catch (Exception restore) when (restore is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException($"保存の途中で失敗し、元の名前に戻せませんでした。画像は「{remaining}」に残っています。", ex);
+            }
+            throw;
         }
         finally
         {
-            try { File.Delete(temporaryPath); }
+            if (File.Exists(path))
+            {
+                TryDelete(temporaryPath);
+                TryDelete(backupPath);
+            }
+        }
+
+        static void TryDelete(string file)
+        {
+            try { File.Delete(file); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // 片付けの失敗で、元の保存エラーを隠さないようにします。
