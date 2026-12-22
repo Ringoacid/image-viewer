@@ -222,7 +222,32 @@ internal static class AnimationChecks
         var expected = Enumerable.Range(0, 120).Select(index => SHA(ordered.Frames[index])).ToArray();
         foreach (int index in new[] { 119, 3, 4, 40, 60, 59, 61, 110, 10, 24, 25, 26, 0, 118 })
             Check(SHA(jumping.Frames[index]) == expected[index], $"jumping to frame {index + 1} matches playing in order");
+
+        // 「残す」と「前に戻す」が交互に並ぶと、偶数のフレームだけが残ります。順に再生するときは、先頭から作り直しません。
+        string kept = Path.Combine(fixture.RootDirectory, "差分 残す.gif"), alternating = Path.Combine(fixture.RootDirectory, "差分 交互.gif");
+        AnimationFixture.WriteDifferenceGif(kept, width, height, count, disposal: _ => 1);
+        AnimationFixture.WriteDifferenceGif(alternating, width, height, count, disposal: index => index % 2 == 0 ? 1 : 3);
+        var baseline = Play(kept, null);
+        var elapsed = Play(alternating, (frame, index) =>
+        {
+            if (index is not (1 or 2 or 3 or 2_001 or 3_998 or 3_999)) return;
+            foreach (int painted in new[] { 1, 2, index - 1, index }.Where(painted => painted > 0 && painted <= index).Distinct())
+                Pixel(frame, painted % width, painted / width, FrameColors[painted % 2 == 0 || painted == index ? painted % 3 : 0], $"alternating frame {index + 1}, pixel of frame {painted + 1}");
+        });
+        Check(elapsed < baseline * 8 + TimeSpan.FromSeconds(1), $"alternating frames are not rebuilt from the start: {elapsed.TotalMilliseconds:0} ms, {baseline.TotalMilliseconds:0} ms without restoring");
         return Task.CompletedTask;
+
+        static TimeSpan Play(string path, Action<BitmapSource, int>? check)
+        {
+            using var decoded = ViewerImageDecoder.Decode(path);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < decoded.Frames.Count; i++)
+            {
+                var frame = decoded.Frames[i];
+                check?.Invoke(frame, i);
+            }
+            return stopwatch.Elapsed;
+        }
 
         static string SHA(BitmapSource frame)
         {

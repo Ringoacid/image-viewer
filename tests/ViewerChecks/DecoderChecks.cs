@@ -32,27 +32,55 @@ internal static class DecoderChecks
             foreach (string extension in new[] { ".jpg", ".png", ".bmp", ".tif", ".webp", ".gif" })
             {
                 Check(Cv2.ImEncode(extension, mat, out byte[] encoded), $"{extension} fixture encoding succeeds");
-                Check(ImageHeader.ReadSize(new MemoryStream(encoded)) == (37, 23), $"{extension}: the size is read from the header");
-                foreach (int length in new[] { 0, 5, 33 }) _ = ImageHeader.ReadSize(new MemoryStream(encoded[..Math.Min(length, encoded.Length)]));
+                Check(ImageHeader.Read(new MemoryStream(encoded)) is { Width: 37, Height: 23, BytesPerChannel: 1 } header
+                    && header.Channels == (extension is ".gif" or ".webp" ? 4 : 3), $"{extension}: the size is read from the header");
+                foreach (int length in new[] { 0, 5, 33 }) _ = ImageHeader.Read(new MemoryStream(encoded[..Math.Min(length, encoded.Length)]));
             }
-            Check(ImageHeader.ReadSize(new MemoryStream(new byte[64])) is null, "unknown data has no size");
+            Check(ImageHeader.Read(new MemoryStream(new byte[64])) is null, "unknown data has no size");
 
-            // ヘッダーだけが 30,000×30,000 の PNG。展開すると約 6.7 GB になります。
+            foreach (var (extension, type, bytes) in new[]
+            {
+                (".jpg", MatType.CV_8UC1, 2), (".png", MatType.CV_8UC1, 2), (".png", MatType.CV_8UC4, 8), (".png", MatType.CV_16UC1, 4),
+                (".png", MatType.CV_16UC3, 12), (".tif", MatType.CV_8UC1, 2), (".tif", MatType.CV_8UC4, 8), (".tif", MatType.CV_16UC3, 12), (".bmp", MatType.CV_8UC4, 8),
+            })
+            {
+                using var typed = new Mat(23, 37, type, Scalar.All(100));
+                Check(Cv2.ImEncode(extension, typed, out byte[] encoded), $"{extension} {type} fixture encoding succeeds");
+                Check(ImageHeader.Read(new MemoryStream(encoded))?.DecodingBytesPerPixel == bytes, $"{extension} {type}: the depth is read from the header");
+            }
+
+            // 2 億画素の写真は、物理メモリが足りなくても、ページファイルを含めて足りれば開きます。
+            // 実際には展開しないよう、大きさの項目までで切ります。断られなければ、形式を読み込めないという別の失敗になります。
+            foreach (var (type, required) in new[] { (MatType.CV_8UC3, "1.1 GB"), (MatType.CV_8UC1, "") })
+            {
+                using var photo = new Mat(23, 37, type, Scalar.All(100));
+                byte[] data = photo.ToBytes(".jpg");
+                int frame = data.AsSpan().IndexOf((ReadOnlySpan<byte>)[0xFF, 0xC0, 0]);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(frame + 5), 12_240);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(frame + 7), 16_320);
+                string photoPath = Path.Combine(directory, "2 億画素.jpg");
+                File.WriteAllBytes(photoPath, data[..(frame + 2 + System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(frame + 2)))]);
+                Check(Refusal(photoPath, 0, 1L << 30).Contains(required, StringComparison.Ordinal) == true
+                    && (required.Length > 0) == Refusal(photoPath, 0, 1L << 30).Contains("大きすぎます", StringComparison.Ordinal), $"{type}: refused only when no memory can hold it");
+                Check(!Refusal(photoPath, 100L << 20, 1400L << 20).Contains("大きすぎます", StringComparison.Ordinal), $"{type}: a 200-megapixel photo may use the page file");
+            }
+
+            // ヘッダーだけが 30,000×30,000 の PNG。展開すると約 5.0 GB になります。
             Check(Cv2.ImEncode(".png", mat, out byte[] png), "PNG fixture encoding succeeds");
             foreach (int offset in new[] { 16, 20 }) System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(png.AsSpan(offset), 30_000);
             string path = Path.Combine(directory, "巨大.png");
             File.WriteAllBytes(path, png);
-            ViewerImageDecoder.GetAvailableMemory = () => 4L << 30;
+            ViewerImageDecoder.GetAvailableMemory = () => (4L << 30, 64L << 30);
             foreach (var decode in new Func<string, DecodedViewerImage>[] { file => ViewerImageDecoder.Decode(file), ViewerImageDecoder.DecodeForPrefetch })
             {
                 string message = "";
                 try { using var image = decode(path); }
                 catch (IOException ex) { message = ex.Message; }
-                Check(message.Contains("6.7 GB", StringComparison.Ordinal), $"the required memory is explained: {message}");
+                Check(message.Contains("5.0 GB", StringComparison.Ordinal), $"the required memory is explained: {message}");
             }
 
             // 1 億画素までの画像は、空きメモリの見積もりに関わらず開きます。
-            ViewerImageDecoder.GetAvailableMemory = () => 0;
+            ViewerImageDecoder.GetAvailableMemory = () => (0, 0);
             string ordinary = Path.Combine(directory, "普通.png");
             WritePng(mat, ordinary);
             using var opened = ViewerImageDecoder.Decode(ordinary);
@@ -63,8 +91,15 @@ internal static class DecoderChecks
             ViewerImageDecoder.GetAvailableMemory = available;
             DeleteDirectory(directory);
         }
-        Check(available() > 0, "the available memory can be read");
+        Check(available() is { Physical: > 0, WithPageFile: > 0 }, "the available memory can be read");
         return Task.CompletedTask;
+
+        static string Refusal(string path, long physical, long withPageFile)
+        {
+            ViewerImageDecoder.GetAvailableMemory = () => (physical, withPageFile);
+            try { using var image = ViewerImageDecoder.Decode(path); return ""; }
+            catch (Exception ex) when (ex is IOException or OpenCVException) { return ex.Message; }
+        }
     }
 
     private static Task FileNamesAsync()

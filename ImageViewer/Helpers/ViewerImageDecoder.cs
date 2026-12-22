@@ -85,34 +85,40 @@ public static class ViewerImageDecoder
     /// <summary>空きメモリを確かめずに読み込む大きさ。ここまでは、これまでどおり必ず読み込みます。</summary>
     private const long AlwaysAllowedBytes = 1L << 30;
 
-    /// <summary>使える物理メモリ（バイト）を調べる処理。検証では差し替えます。</summary>
-    internal static Func<long> GetAvailableMemory { get; set; } = ReadAvailableMemory;
+    /// <summary>
+    /// ページファイルも使ってよい大きさ。2 億画素の写真は、色の深さが 8 bit で約 1.1 GB、16 bit でも約 2.2 GB です。
+    /// これより大きい画像は、PC 全体が遅くならないよう、物理メモリに収まるときだけ読み込みます。
+    /// </summary>
+    private const long PageFileAllowedBytes = 4L << 30;
+
+    /// <summary>使えるメモリ（バイト）を調べる処理。物理メモリと、ページファイルを含む量です。検証では差し替えます。</summary>
+    internal static Func<(long Physical, long WithPageFile)> GetAvailableMemory { get; set; } = ReadAvailableMemory;
 
     /// <summary>
-    /// 小さなファイルでも、展開すると数 GB になる画像があります。ヘッダーの大きさから必要なメモリを見積もり、
+    /// 小さなファイルでも、展開すると数 GB になる画像があります。ヘッダーの大きさと色の数から必要なメモリを見積もり、
     /// 空きメモリに収まらない画像は、展開する前に断ります。大きさを読み取れない形式は、デコーダーの上限に任せます。
     /// </summary>
     private static void CheckRequiredMemory(string path)
     {
-        long pixels;
+        double required;
         using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         {
-            var size = ImageHeader.ReadSize(stream);
-            if (size is null) return;
-            pixels = size.Value.Width * size.Value.Height;
+            if (ImageHeader.Read(stream) is not { } header) return;
+            required = (double)header.Width * header.Height * header.DecodingBytesPerPixel;
         }
-        // デコーダーと表示用の 2 か所に、1 画素 4 バイトの画素を持つとみなします。
-        if (pixels <= AlwaysAllowedBytes / 8) return;
-        double required = pixels * 8.0;
-        if (required <= GetAvailableMemory()) return;
+        if (required <= AlwaysAllowedBytes) return;
+        var (physical, withPageFile) = GetAvailableMemory();
+        if (required <= (required <= PageFileAllowedBytes ? Math.Max(physical, withPageFile) : physical)) return;
         throw new IOException($"画像が大きすぎます。表示には約 {required / (1L << 30):0.0} GB の空きメモリが必要です。");
     }
 
-    private static long ReadAvailableMemory()
+    private static (long Physical, long WithPageFile) ReadAvailableMemory()
     {
         var status = new MemoryStatus { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatus>() };
         // 調べられないときは、これまでどおり読み込みます。
-        return GlobalMemoryStatusEx(ref status) ? (long)Math.Min(status.AvailablePhysical, long.MaxValue) : long.MaxValue;
+        return GlobalMemoryStatusEx(ref status)
+            ? ((long)Math.Min(status.AvailablePhysical, long.MaxValue), (long)Math.Min(status.AvailablePageFile, long.MaxValue))
+            : (long.MaxValue, long.MaxValue);
     }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -414,7 +420,9 @@ public static class ViewerImageDecoder
         private readonly object decodeGate = new();
         private readonly SKData data;
         private readonly SKCodec codec;
-        private readonly SKBitmap canvas;
+        private SKBitmap canvas;
+        // 「前に戻す」フレームを描く前のキャンバスの控え。そのようなフレームがあるときだけ確保します。
+        private SKBitmap? savedCanvas;
         private readonly SKImageInfo imageInfo;
         private readonly SKCodecFrameInfo[] frameInfo;
         private readonly long canvasBytes;
@@ -422,6 +430,7 @@ public static class ViewerImageDecoder
         private readonly Dictionary<int, CachedFrame> cache = [];
         private readonly LinkedList<int> recentlyUsed = new();
         private int canvasFrameIndex = -1;
+        private int savedFrameIndex = -1;
         private bool disposed;
 
         public int Count => frameInfo.Length;
@@ -493,8 +502,16 @@ public static class ViewerImageDecoder
                 chain.Push(frame);
                 int required = frameInfo[frame].RequiredFrame;
                 if (required < 0) break;
-                if (canvasFrameIndex >= required && canvasFrameIndex < frame
-                    && frameInfo[canvasFrameIndex].DisposalMethod != SKCodecAnimationDisposalMethod.RestorePrevious)
+                bool canUseCanvas = canvasFrameIndex >= required && canvasFrameIndex < frame && !RestoresPrevious(canvasFrameIndex);
+                if (savedFrameIndex >= required && savedFrameIndex < frame && (!canUseCanvas || savedFrameIndex > canvasFrameIndex))
+                {
+                    // 「前に戻す」フレームの次は、そのフレームを描く前の状態から続けます。
+                    (canvas, savedCanvas) = (savedCanvas!, canvas);
+                    canvasFrameIndex = savedFrameIndex;
+                    savedFrameIndex = -1;
+                    canUseCanvas = true;
+                }
+                if (canUseCanvas)
                 {
                     prior = canvasFrameIndex;
                     break;
@@ -509,12 +526,25 @@ public static class ViewerImageDecoder
             {
                 // 画像を閉じた後は、長い合成を続けません。
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed), this);
+                if (prior >= 0 && RestoresPrevious(frame)) SaveCanvas(prior);
                 var result = codec.GetPixels(imageInfo, canvas.GetPixels(), canvas.RowBytes, new SKCodecOptions(frame, prior));
                 if (result != SKCodecResult.Success)
                     throw new IOException($"アニメーションの {frame + 1} フレーム目を読み込めませんでした。 {result}");
                 prior = frame;
             }
             canvasFrameIndex = index;
+        }
+
+        private bool RestoresPrevious(int frame) => frameInfo[frame].DisposalMethod == SKCodecAnimationDisposalMethod.RestorePrevious;
+
+        private void SaveCanvas(int frame)
+        {
+            savedFrameIndex = -1;
+            savedCanvas ??= new SKBitmap(imageInfo);
+            // 控えを確保できないときは、これまでどおり、もとのフレームから合成し直します。
+            if (savedCanvas.GetPixels() == IntPtr.Zero) return;
+            canvas.GetPixelSpan().CopyTo(savedCanvas.GetPixelSpan());
+            savedFrameIndex = frame;
         }
 
         public bool TryGetCachedFrame(int index, out BitmapSource? frame)
@@ -554,6 +584,7 @@ public static class ViewerImageDecoder
             lock (decodeGate)
             {
                 canvas.Dispose();
+                savedCanvas?.Dispose();
                 codec.Dispose();
                 data.Dispose();
             }
