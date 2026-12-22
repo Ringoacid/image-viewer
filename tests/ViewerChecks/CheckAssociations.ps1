@@ -142,4 +142,8 @@ Assert-True ($installer.Contains('AssociationFailures := ExitCode <> 0;')) 'Setu
 Assert-True ($installer -match "RegDeleteValue\(HKCU, 'Software\\Classes\\\.exr\\OpenWithProgids', 'ImageViewer\.Image'\)") 'Upgrades must remove the unsupported .exr registration.'
 Assert-True ($installer -notmatch 'RegDeleteKey') 'Setup must not remove shared registry keys.'
 
+$trayIcon = Get-Content -LiteralPath (Join-Path $repositoryPath 'ImageViewer\Helpers\Resident\TrayIcon.cs') -Raw -Encoding UTF8
+Assert-True ($trayIcon.Contains('new HwndSourceParameters(AppEdition.IsStore ? "ImageViewer.Store.Tray" : "ImageViewerTray")') -and $trayIcon.Contains('message == WM_CLOSE')) 'The resident window must close the app on WM_CLOSE.'
+Assert-True ($installer.Contains("FindWindowByWindowName('ImageViewerTray')") -and $installer -match 'CurUninstallStep = usUninstall then CloseResidentApp') 'Uninstall must close the resident app before removing files.'
+
 Write-Host "PASS: $script:checks association checks, $($extensions.Count) supported extensions. No registry changes were made."

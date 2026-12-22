@@ -321,6 +321,32 @@ begin
   if AssociationExtensions <> nil then AssociationExtensions.Free;
 end;
 
+// 常駐しているアプリを終わらせてから、ファイルを削除します。終わらせないと、実行ファイルが残り、
+// 通知領域のアイコンから古いアプリを使い続けられてしまいます。
+// 常駐のウィンドウ（Helpers/Resident/TrayIcon.cs）は、WM_CLOSE を受け取るとアプリを終了します。
+procedure CloseResidentApp();
+var
+  Window: HWND;
+  Remaining: Integer;
+begin
+  Window := FindWindowByWindowName('ImageViewerTray');
+  if Window = 0 then Exit;
+  PostMessage(Window, 16, 0, 0);
+  // 回転の保存が終わるのを待つことがあります。ウィンドウが消えてからプロセスが終わるまでの時間も見込みます。
+  Remaining := 100;
+  while (Remaining > 0) and (FindWindowByWindowName('ImageViewerTray') <> 0) do
+  begin
+    Sleep(100);
+    Remaining := Remaining - 1;
+  end;
+  Sleep(1500);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then CloseResidentApp();
+end;
+
 function GetDefaultAppsUri(Param: String): String;
 var
   Version: TWindowsVersion;

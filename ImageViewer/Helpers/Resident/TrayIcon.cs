@@ -38,7 +38,8 @@ internal sealed class TrayIcon : IDisposable
         this.tooltip = tooltip;
         // メッセージ専用ウィンドウ（HWND_MESSAGE）はブロードキャストを受け取れず、エクスプローラーの再起動（TaskbarCreated）も、
         // インストーラーやサインアウトからの終了要求（WM_ENDSESSION）も届きません。そのため、表示しないトップレベルのウィンドウを使います。
-        source = new HwndSource(new HwndSourceParameters("ImageViewerTray")
+        // GitHub 版の名前は、アンインストーラーが常駐しているアプリを探すのに使います。Store 版を終わらせないよう、名前を分けます。
+        source = new HwndSource(new HwndSourceParameters(AppEdition.IsStore ? "ImageViewer.Store.Tray" : "ImageViewerTray")
         {
             WindowStyle = 0,
             ExtendedWindowStyle = WS_EX_TOOLWINDOW,
