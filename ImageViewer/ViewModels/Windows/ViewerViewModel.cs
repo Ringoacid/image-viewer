@@ -22,7 +22,12 @@ namespace ImageViewer.ViewModels.Windows;
 public partial class ViewerViewModel : ObservableObject
 {
     private readonly ViewerSettingsStore settingsStore;
-    private readonly ViewerSettings settings;
+    // 最後に読み込んだ、または保存した設定。ほかのウィンドウの変更で古くなるため、保存するときは変えた項目だけを渡します。
+    private ViewerSettings settings;
+    // まだ保存できていない変更。次に保存するときに、まとめて書きます。
+    private readonly List<Action<ViewerSettings>> unsavedChanges = [];
+    // 保存済みの設定を画面に反映している間は、保存し直しません。
+    private bool isRefreshingSettings;
     private readonly StaticImagePrefetch imagePrefetch;
     private string[] imagePaths = [];
     private int currentIndex = -1;
@@ -151,8 +156,7 @@ public partial class ViewerViewModel : ObservableObject
         {
             if (!Enum.IsDefined(value)) value = ThemePreference.System;
             if (!SetProperty(ref theme, value)) return;
-            settings.Theme = value;
-            SaveSettings();
+            UpdateSettings(saved => saved.Theme = value);
             OnPropertyChanged(nameof(IsSystemTheme));
             OnPropertyChanged(nameof(IsLightTheme));
             OnPropertyChanged(nameof(IsDarkTheme));
@@ -258,53 +262,47 @@ public partial class ViewerViewModel : ObservableObject
 
     partial void OnRestoreLastImageChanged(bool value)
     {
-        settings.RestoreLastImage = value;
-        SaveSettings();
+        UpdateSettings(saved => saved.RestoreLastImage = value);
     }
 
     partial void OnResidentModeChanged(bool value)
     {
-        settings.ResidentMode = value;
-        SaveSettings();
+        if (isRefreshingSettings) return;
+        UpdateSettings(saved => saved.ResidentMode = value);
         ResidentService.ApplySettings(settings, changedByUser: true);
     }
 
     partial void OnKeepOcrModelLoadedChanged(bool value)
     {
-        settings.KeepOcrModelLoaded = value;
         Ocr.KeepEngine = value;
-        SaveSettings();
+        if (isRefreshingSettings) return;
+        UpdateSettings(saved => saved.KeepOcrModelLoaded = value);
         ResidentService.ApplySettings(settings, changedByUser: true);
     }
 
     partial void OnConfirmBeforeDeleteChanged(bool value)
     {
-        settings.ConfirmBeforeDelete = value;
-        SaveSettings();
+        UpdateSettings(saved => saved.ConfirmBeforeDelete = value);
     }
 
     partial void OnSaveOrientationToFileChanged(bool value)
     {
-        settings.SaveOrientationToFile = value;
-        SaveSettings();
+        UpdateSettings(saved => saved.SaveOrientationToFile = value);
     }
 
     partial void OnSaveLossyWebPChanged(bool value)
     {
-        settings.SaveLossyWebP = value;
-        SaveSettings();
+        UpdateSettings(saved => saved.SaveLossyWebP = value);
     }
 
     partial void OnSaveAnimationsChanged(bool value)
     {
-        settings.SaveAnimations = value;
-        SaveSettings();
+        UpdateSettings(saved => saved.SaveAnimations = value);
     }
 
     partial void OnSaveWithoutMetadataChanged(bool value)
     {
-        settings.SaveWithoutMetadata = value;
-        SaveSettings();
+        UpdateSettings(saved => saved.SaveWithoutMetadata = value);
     }
 
     private OrientationSaveOptions SaveOptions => new(SaveLossyWebP, SaveAnimations, SaveWithoutMetadata);
@@ -312,8 +310,7 @@ public partial class ViewerViewModel : ObservableObject
     partial void OnPlayAnimationsChanged(bool value)
     {
         OnPropertyChanged(nameof(ShowAnimationFirstFrame));
-        settings.PlayAnimations = value;
-        SaveSettings();
+        UpdateSettings(saved => saved.PlayAnimations = value);
         PausePlayback();
         InvalidateFrameRequests();
         playbackElapsedMilliseconds = 0;
@@ -474,6 +471,7 @@ public partial class ViewerViewModel : ObservableObject
         try
         {
             await FlushOrientationSaveAsync();
+            RefreshSettings();
             if (isClosed || (ConfirmBeforeDelete && !ConfirmDeletion(name))) return;
             bool moved;
             try { moved = MoveToRecycleBin(path); }
@@ -536,8 +534,7 @@ public partial class ViewerViewModel : ObservableObject
         OcrResult = null;
         OcrMessage = "";
         // 削除した画像を、次回の起動時に開こうとしないようにします。
-        settings.LastImagePath = null;
-        SaveSettings();
+        UpdateSettings(saved => saved.LastImagePath = null);
     }
 
     private Task<DecodedViewerImage> DecodeAsync(string path, bool decodeAnimation)
@@ -573,9 +570,9 @@ public partial class ViewerViewModel : ObservableObject
         CurrentImage = bitmap;
         UpdateImageDetails();
         PreserveViewportOnFrameChange = image.IsAnimated;
-        settings.LastImagePath = CurrentImagePath;
         StatusMessage = "← → 画像切り替え   ·   Ctrl＋ホイール 拡大・縮小   ·   右ドラッグ 移動   ·   右クリック メニュー";
-        SaveSettings();
+        string displayedPath = CurrentImagePath;
+        UpdateSettings(saved => saved.LastImagePath = displayedPath);
         RefreshAnimationProperties();
         StartPlayback();
         // 再生を始めた後に呼び出し、認識する場合はアニメーションを一時停止させます。
@@ -597,8 +594,8 @@ public partial class ViewerViewModel : ObservableObject
     {
         if (e.PropertyName == nameof(OcrViewModel.SelectedModel))
         {
-            settings.OcrModel = Ocr.SelectedModel;
-            SaveSettings();
+            var model = Ocr.SelectedModel;
+            UpdateSettings(saved => saved.OcrModel = model);
             RefreshRecognitionForNewImage();
         }
         if (e.PropertyName == nameof(OcrViewModel.IsInstalled) && !Ocr.IsInstalled)
@@ -613,8 +610,8 @@ public partial class ViewerViewModel : ObservableObject
     {
         if (e.PropertyName == nameof(UpdateViewModel.CheckForUpdatesOnStartup))
         {
-            settings.CheckForUpdatesOnStartup = Update.CheckForUpdatesOnStartup;
-            SaveSettings();
+            bool value = Update.CheckForUpdatesOnStartup;
+            UpdateSettings(saved => saved.CheckForUpdatesOnStartup = value);
         }
     }
 
@@ -741,6 +738,7 @@ public partial class ViewerViewModel : ObservableObject
     private void ChangeOrientation(ImageOrientation next, string message)
     {
         if (!CanEditImage() || displayedFrame is null || decodedImage is null) return;
+        RefreshSettings();
         orientation = next;
         // 静止画は全体表示に戻します。アニメーションは縦横の大きさが変わらなければ、倍率と位置を保ちます。
         CurrentImage = ApplyOrientation(displayedFrame);
@@ -1142,13 +1140,60 @@ public partial class ViewerViewModel : ObservableObject
             : string.Create(CultureInfo.InvariantCulture, $"{(int)time.TotalMinutes:00}:{time.Seconds:00}.{time.Milliseconds:000}");
     }
 
+    /// <summary>1 つの項目の変更を保存します。保存できなかった変更は、次に保存するときに一緒に書きます。</summary>
+    private void UpdateSettings(Action<ViewerSettings> change)
+    {
+        if (isRefreshingSettings) return;
+        change(settings);
+        unsavedChanges.Add(change);
+        SaveSettings();
+    }
+
+    /// <summary>まだ保存していない変更を保存します。変更がなければ何も書きません。</summary>
     public void SaveSettings()
     {
-        try { settingsStore.Save(settings); }
+        if (unsavedChanges.Count == 0) return;
+        try
+        {
+            settings = settingsStore.Update(saved =>
+            {
+                foreach (var change in unsavedChanges) change(saved);
+            });
+            unsavedChanges.Clear();
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             StatusMessage = $"設定を保存できませんでした。 {ex.Message}";
         }
+    }
+
+    /// <summary>
+    /// ほかのウィンドウで変えた設定を反映します。設定画面を開くときと、画像ファイルを上書き・削除する直前に呼び、
+    /// ほかのウィンドウでオフにした自動保存などを、古い設定のまま続けないようにします。
+    /// 表示中の画像の見え方が変わる設定（テーマ、アニメーション、文字認識のモデル）は、このウィンドウの選択のままにします。
+    /// </summary>
+    public void RefreshSettings()
+    {
+        // 保存できていない変更があるときは、このウィンドウでの選択を優先します。
+        if (unsavedChanges.Count > 0) return;
+        ViewerSettings latest;
+        try { latest = settingsStore.Load(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return; }
+        settings = latest;
+        isRefreshingSettings = true;
+        try
+        {
+            RestoreLastImage = latest.RestoreLastImage;
+            ResidentMode = latest.ResidentMode;
+            KeepOcrModelLoaded = latest.KeepOcrModelLoaded;
+            ConfirmBeforeDelete = latest.ConfirmBeforeDelete;
+            SaveOrientationToFile = latest.SaveOrientationToFile;
+            SaveLossyWebP = latest.SaveLossyWebP;
+            SaveAnimations = latest.SaveAnimations;
+            SaveWithoutMetadata = latest.SaveWithoutMetadata;
+            Update.CheckForUpdatesOnStartup = latest.CheckForUpdatesOnStartup;
+        }
+        finally { isRefreshingSettings = false; }
     }
 
     public void Close()

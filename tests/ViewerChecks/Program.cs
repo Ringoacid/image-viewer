@@ -383,6 +383,8 @@ internal static class Program
             vm.Close();
             var recovered = store.Load();
             Assert(recovered.RestoreLastImage, "A successful settings change must replace the broken JSON.");
+            string kept = Directory.GetFiles(Path.GetDirectoryName(store.FilePath)!, "settings.json.broken-*").Single();
+            Assert(new FileInfo(kept).Length > 0, "A copy of the broken settings must be kept.");
             AssertPath(fixture.Image1, recovered.LastImagePath, "Recovered settings must remember the displayed image.");
         });
 
@@ -444,6 +446,65 @@ internal static class Program
             AssertImage(vm, fixture.Image1, "1 / 4");
             vm.Close();
         }, includeCorrupt: true);
+
+        await CheckAsync("settings that cannot be read at startup are never replaced by defaults", async fixture =>
+        {
+            var store = fixture.CreateStore();
+            Directory.CreateDirectory(Path.GetDirectoryName(store.FilePath)!);
+            store.Save(new ViewerSettings { Theme = ThemePreference.Dark, SaveOrientationToFile = true, ConfirmBeforeDelete = false });
+            string original = File.ReadAllText(store.FilePath);
+            ViewerViewModel vm;
+            using (new FileStream(store.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                vm = new ViewerViewModel(store);
+                Assert(vm.StatusMessage.Contains("設定を読み込めませんでした", StringComparison.Ordinal), "Unreadable settings must be reported.");
+                await vm.OpenPathAsync(fixture.Image1);
+                Assert(vm.CurrentImage is not null, "Images must open without the settings.");
+            }
+            Assert(File.ReadAllText(store.FilePath) == original, "Unreadable settings must not be overwritten.");
+            vm.RestoreLastImage = true;
+            vm.Close();
+            var saved = store.Load();
+            Assert(saved.Theme == ThemePreference.Dark && saved.SaveOrientationToFile && !saved.ConfirmBeforeDelete,
+                "Settings must keep their values after the file becomes readable again.");
+            Assert(saved.RestoreLastImage, "A change made after the failure must be saved.");
+            AssertPath(fixture.Image1, saved.LastImagePath, "A change made during the failure must be saved later.");
+            // 短い間だけ使用中のときは、待って読み込みます。
+            var locked = new FileStream(store.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            _ = Task.Run(async () => { await Task.Delay(150); locked.Dispose(); });
+            Assert(store.Load().Theme == ThemePreference.Dark, "A short lock must not lose the settings.");
+        });
+
+        await CheckAsync("windows change only their own settings and respect each other's", async fixture =>
+        {
+            var store = fixture.CreateStore();
+            var first = new ViewerViewModel(store) { SaveOrientationToFile = true };
+            var second = new ViewerViewModel(store);
+            Assert(second.SaveOrientationToFile, "A new window must read the current settings.");
+            await second.OpenPathAsync(fixture.Image1);
+            byte[] original = File.ReadAllBytes(fixture.Image1);
+            first.SaveOrientationToFile = false;
+            first.ConfirmBeforeDelete = false;
+            second.Theme = ThemePreference.Dark;
+            var saved = store.Load();
+            Assert(!saved.SaveOrientationToFile && !saved.ConfirmBeforeDelete && saved.Theme == ThemePreference.Dark,
+                "Changing one setting must keep the settings changed in another window.");
+            // 別のウィンドウで自動保存をオフにした後は、開いたままのウィンドウも画像を書き換えません。
+            second.RotateClockwiseCommand.Execute(null);
+            await second.FlushOrientationSaveAsync();
+            Assert(File.ReadAllBytes(fixture.Image1).SequenceEqual(original), "A window with old settings must not overwrite the image.");
+            bool asked = false;
+            second.ConfirmDeletion = _ => { asked = true; return false; };
+            second.MoveToRecycleBin = _ => false;
+            await second.DeleteImageCommand.ExecuteAsync(null);
+            Assert(!asked, "The delete confirmation must follow the latest settings.");
+            first.ConfirmBeforeDelete = true;
+            await second.DeleteImageCommand.ExecuteAsync(null);
+            Assert(asked, "Turning the confirmation on in another window must take effect.");
+            second.Close();
+            first.Close();
+            Assert(!store.Load().SaveOrientationToFile && store.Load().Theme == ThemePreference.Dark, "Closing old windows must not restore old settings.");
+        });
 
         await CheckAsync("settings JSON is case-insensitive and written atomically", fixture =>
         {
