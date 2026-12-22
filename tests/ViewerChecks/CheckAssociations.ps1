@@ -145,5 +145,6 @@ Assert-True ($installer -notmatch 'RegDeleteKey') 'Setup must not remove shared 
 $trayIcon = Get-Content -LiteralPath (Join-Path $repositoryPath 'ImageViewer\Helpers\Resident\TrayIcon.cs') -Raw -Encoding UTF8
 Assert-True ($trayIcon.Contains('new HwndSourceParameters(AppEdition.IsStore ? "ImageViewer.Store.Tray" : "ImageViewerTray")') -and $trayIcon.Contains('message == WM_CLOSE')) 'The resident window must close the app on WM_CLOSE.'
 Assert-True ($installer.Contains("FindWindowByWindowName('ImageViewerTray')") -and $installer -match 'CurUninstallStep = usUninstall then CloseResidentApp') 'Uninstall must close the resident app before removing files.'
+Assert-True ($installer.Contains("CompareText(GetWindowExecutable(Window), ExpandConstant('{app}\ImageViewer.exe')) <> 0 then Exit;")) 'Uninstall must not close a resident app in another folder.'
 
 Write-Host "PASS: $script:checks association checks, $($extensions.Count) supported extensions. No registry changes were made."

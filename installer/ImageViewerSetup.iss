@@ -321,6 +321,36 @@ begin
   if AssociationExtensions <> nil then AssociationExtensions.Free;
 end;
 
+function GetWindowThreadProcessId(Window: HWND; var ProcessId: DWORD): DWORD;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+function OpenProcess(DesiredAccess: DWORD; InheritHandle: BOOL; ProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function QueryFullProcessImageName(Process: THandle; Flags: DWORD; ExeName: String; var Size: DWORD): BOOL;
+  external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+// ウィンドウを作ったプロセスの実行ファイル。調べられないときは空文字列を返します。
+function GetWindowExecutable(Window: HWND): String;
+var
+  ProcessId, Size: DWORD;
+  Process: THandle;
+begin
+  Result := '';
+  ProcessId := 0;
+  GetWindowThreadProcessId(Window, ProcessId);
+  if ProcessId = 0 then Exit;
+  Process := OpenProcess($1000, False, ProcessId); // PROCESS_QUERY_LIMITED_INFORMATION
+  if Process = 0 then Exit;
+  Size := 32767;
+  SetLength(Result, Size);
+  if QueryFullProcessImageName(Process, 0, Result, Size) then
+    SetLength(Result, Size)
+  else
+    Result := '';
+  CloseHandle(Process);
+end;
+
 // 常駐しているアプリを終わらせてから、ファイルを削除します。終わらせないと、実行ファイルが残り、
 // 通知領域のアイコンから古いアプリを使い続けられてしまいます。
 // 常駐のウィンドウ（Helpers/Resident/TrayIcon.cs）は、WM_CLOSE を受け取るとアプリを終了します。
@@ -331,6 +361,8 @@ var
 begin
   Window := FindWindowByWindowName('ImageViewerTray');
   if Window = 0 then Exit;
+  // 別のフォルダーで常駐しているポータブル版は終わらせません。
+  if CompareText(GetWindowExecutable(Window), ExpandConstant('{app}\ImageViewer.exe')) <> 0 then Exit;
   PostMessage(Window, 16, 0, 0);
   // 回転の保存が終わるのを待つことがあります。ウィンドウが消えてからプロセスが終わるまでの時間も見込みます。
   Remaining := 100;
