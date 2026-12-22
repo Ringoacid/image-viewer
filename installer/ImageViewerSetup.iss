@@ -120,7 +120,6 @@ Root: HKCU; Subkey: "Software\Classes\.pnm\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\.pfm\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.sr\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.ras\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\.exr\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.hdr\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.pic\OpenWithProgids"; ValueType: string; ValueName: "ImageViewer.Image"; ValueData: ""; Flags: uninsdeletevalue
 
@@ -144,7 +143,6 @@ Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedType
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".pfm"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".sr"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".ras"; ValueData: ""
-Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".exr"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".hdr"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\ImageViewer.exe\SupportedTypes"; ValueType: string; ValueName: ".pic"; ValueData: ""
 
@@ -168,7 +166,6 @@ Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueT
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pfm"; ValueData: "ImageViewer.Image"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".sr"; ValueData: "ImageViewer.Image"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ras"; ValueData: "ImageViewer.Image"
-Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".exr"; ValueData: "ImageViewer.Image"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".hdr"; ValueData: "ImageViewer.Image"
 Root: HKCU; Subkey: "Software\ImageViewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pic"; ValueData: "ImageViewer.Image"
 
@@ -221,7 +218,7 @@ begin
   AssociationExtensions := TStringList.Create;
   // DirectoryImageCatalog.Extensions と同じ一覧です。静的検証で一致を確認します。
   AssociationExtensions.Text := ReplaceText(
-    '.jpg|.jpeg|.jpe|.png|.bmp|.dib|.gif|.tiff|.tif|.webp|.jp2|.pbm|.pgm|.ppm|.pxm|.pnm|.pfm|.sr|.ras|.exr|.hdr|.pic',
+    '.jpg|.jpeg|.jpe|.png|.bmp|.dib|.gif|.tiff|.tif|.webp|.jp2|.pbm|.pgm|.ppm|.pxm|.pnm|.pfm|.sr|.ras|.hdr|.pic',
     '|', #13#10);
   AssociationPage := CreateInputOptionPage(wpSelectTasks,
     CustomMessage('AssociationsTitle'), CustomMessage('AssociationsDescription'),
@@ -265,12 +262,21 @@ begin
     NewLine + Space + ReplaceText(Selected, ',', ', ');
 end;
 
+// 1.9.0 以前は、開けない .exr も候補に登録していました。更新のときに、このアプリが登録した値だけを消します。
+procedure RemoveUnsupportedAssociations();
+begin
+  RegDeleteValue(HKCU, 'Software\Classes\.exr\OpenWithProgids', 'ImageViewer.Image');
+  RegDeleteValue(HKCU, 'Software\Classes\Applications\ImageViewer.exe\SupportedTypes', '.exr');
+  RegDeleteValue(HKCU, 'Software\ImageViewer\Capabilities\FileAssociations', '.exr');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Selected, ReportPath, FailureDetails: String;
   ReportData: AnsiString;
   ExitCode: Integer;
 begin
+  if CurStep = ssInstall then RemoveUnsupportedAssociations();
   if CurStep <> ssPostInstall then Exit;
   // サイレント実行では画面で選択できないため、既定のアプリは変更しません。
   if WizardSilent then Exit;

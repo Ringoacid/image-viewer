@@ -139,4 +139,7 @@ Assert-True ($installer.Contains('--automate-settings')) 'Setup must request the
 Assert-True ($installer.Contains('ewWaitUntilTerminated, ExitCode')) 'Setup must wait for association results.'
 Assert-True ($installer.Contains('AssociationFailures := ExitCode <> 0;')) 'Setup must surface failures returned by the helper.'
 
+Assert-True ($installer -match "RegDeleteValue\(HKCU, 'Software\\Classes\\\.exr\\OpenWithProgids', 'ImageViewer\.Image'\)") 'Upgrades must remove the unsupported .exr registration.'
+Assert-True ($installer -notmatch 'RegDeleteKey') 'Setup must not remove shared registry keys.'
+
 Write-Host "PASS: $script:checks association checks, $($extensions.Count) supported extensions. No registry changes were made."
