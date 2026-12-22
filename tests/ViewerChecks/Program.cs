@@ -185,9 +185,9 @@ internal static class Program
             using var prefetched = ViewerImageDecoder.DecodeForPrefetch(path);
             AssertRotatedClockwise(prefetched.Frames[0], "shared snapshot prefetch");
             // 日本語パスでショートパスを使えない環境では、バイト列からのデコードに切り替わります。
-            using var fallback = Cv2.ImDecode(bytes, OpenCvWpfHelper.GetReadMode(path));
+            using var fallback = Cv2.ImDecode(bytes, OpenCvWpfHelper.GetReadMode(bytes));
             AssertRotatedClockwise(OpenCvWpfHelper.ToBitmapSource(fallback), "byte fallback");
-            Assert(OpenCvWpfHelper.GetReadMode("透過.png") == ImreadModes.Unchanged, "PNG must keep its alpha channel.");
+            Assert(OpenCvWpfHelper.GetReadMode([0x89, 0x50, 0x4E, 0x47]) == ImreadModes.Unchanged, "PNG must keep its alpha channel.");
             return Task.CompletedTask;
 
             static void AssertRotatedClockwise(System.Windows.Media.Imaging.BitmapSource image, string route)

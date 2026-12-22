@@ -38,7 +38,7 @@ XAMLのpack URIには、名前空間ではなくアセンブリ名を使いま�
 
 OpenCVに日本語パスをそのまま渡すと、画像を読み込めない場合があります。`OpenCvWpfHelper.LoadImage`は8.3形式のショートパスで読み込み、失敗時は`File.ReadAllBytes`と`Cv2.ImDecode`を使います。Windowsの文字コードにない文字がパスに残ると、OpenCvSharpは画像を開く前に`ArgumentException`を投げるため、これも失敗として扱います。アニメーションGIF/WebPの読み込みにはSkiaSharpを使用しています。
 
-OpenCVは`ImreadModes.Unchanged`で読むとEXIFの向きを無視し、それ以外のモードではアルファチャンネルを読み込みません。そのため`OpenCvWpfHelper.GetReadMode`では、アルファチャンネルを持たないJPEGだけを、向きを適用するモードで読みます。
+OpenCVは`ImreadModes.Unchanged`で読むとEXIFの向きを無視し、それ以外のモードではアルファチャンネルを読み込みません。そのため`OpenCvWpfHelper.GetReadMode`では、アルファチャンネルを持たないJPEGだけを、向きを適用するモードで読みます。JPEGかどうかは、拡張子ではなく先頭のデータで判断します。
 
 ## フォルダー内の並び順
 

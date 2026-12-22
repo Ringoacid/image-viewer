@@ -172,6 +172,17 @@ internal static partial class FileActionChecks
             }
         }
 
+        // 拡張子が違う JPEG も、保存した向きで表示します。
+        foreach (string name in new[] { "中身は JPEG.png", "中身は JPEG.bmp" })
+        {
+            string disguised = fixture.Write(name, jfif);
+            ImageFileOrientation.Apply(disguised, ImageOrientation.Identity.RotateClockwise());
+            using var decoded = ViewerImageDecoder.Decode(disguised);
+            using var prefetched = ViewerImageDecoder.DecodeForPrefetch(disguised);
+            foreach (var image in new[] { decoded, prefetched })
+                CheckQuadrants(image.Frames[0], ApplyReference(quadrants, ImageOrientation.Identity.RotateClockwise()), true, $"{name}: the saved orientation is displayed");
+        }
+
         string broken = Path.Combine(fixture.ImageDirectory, "broken.jpg");
         byte[] brokenBytes = [0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x40, 0x01];
         File.WriteAllBytes(broken, brokenBytes);
