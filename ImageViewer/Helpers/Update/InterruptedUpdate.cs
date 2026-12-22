@@ -52,8 +52,8 @@ internal static class InterruptedUpdate
             using var stream = new FileStream(Path.Combine(workDirectory, AppUpdateService.LockName), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             return false;
         }
-        catch (FileNotFoundException) { return false; }
-        catch (IOException) { return true; }
+        // 32（共有違反）と 33（ロック違反）だけが使用中です。書き込めない場所などは使用中とみなさず、復元のスクリプトに理由を表示させます。
+        catch (IOException ex) { return (ex.HResult & 0xFFFF) is 32 or 33; }
         catch (UnauthorizedAccessException) { return false; }
     }
 }

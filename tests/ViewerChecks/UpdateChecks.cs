@@ -40,6 +40,7 @@ internal static class UpdateChecks
         yield return Case("updates work when folder and file names contain symbols", SymbolNamesAsync);
         yield return Case("an interrupted portable update is restored at the next start or by the user", InterruptedUpdateAsync);
         yield return Case("a failed restore keeps the original files and can be tried again", BrokenRestoreAsync);
+        yield return Case("an interrupted update leaves a reinstalled app alone and explains a folder it cannot restore", ReinstalledAfterStopAsync);
         yield return Case("installer update reopens the app and reports a failed setup", InstallerScriptAsync);
         yield return Case("update view model, settings persistence, and WPF banner/settings UI", ViewModelAndUiAsync);
     }
@@ -527,6 +528,72 @@ internal static class UpdateChecks
         await RunAsync(started!);
         await WaitAsync(() => File.Exists(Path.Combine(appDirectory, "launched.txt")) && !AnyRecorderRunning(appDirectory), "the restored app was not opened");
         Check(new[] { "a.dll", "b.dll" }.All(file => File.ReadAllText(Path.Combine(appDirectory, file)) == "old"), "the second try restores every file");
+    }
+
+    private static async Task ReinstalledAfterStopAsync(UpdateFixture fixture)
+    {
+        // 入れ替えの途中で止まった後に、利用者が ZIP を展開した場合。すべて入れ直していれば触れず、そうでなければ元に戻すか、戻せないことを伝えます。
+        string recorder = BuildRecorder(fixture.RootDirectory);
+        string[] files = [.. Enumerable.Range(0, 12).Select(index => $"file{index:00}.dll")];
+        DateTime oldTime = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), newTime = oldTime.AddDays(30), thirdTime = oldTime.AddDays(60);
+        string[] overlays = ["none", "same", "third", "old", "partial", "unwritable"];
+        await Task.WhenAll(new[] { 0, 5, 11 }.SelectMany(stop => overlays.Select(overlay => (stop, overlay))).Select(async test =>
+        {
+            var (stop, overlay) = test;
+            string name = $"{overlay} at {stop}", root = Path.Combine(fixture.RootDirectory, name);
+            string appDirectory = Path.Combine(root, "app"), source = Path.Combine(root, "staging", "new");
+            string failure = Path.Combine(root, "failure.txt"), script = Path.Combine(root, "apply.ps1");
+            Fill(appDirectory, files, "old", oldTime);
+            Fill(source, files, "new", newTime);
+            // どの版でも同じファイルは、どちらのものでも構いません。
+            foreach (string directory in new[] { appDirectory, source }) Fill(directory, ["common.dll"], "same", oldTime);
+            foreach (string directory in new[] { appDirectory, source }) File.Copy(recorder, Path.Combine(directory, "ImageViewer.exe"));
+            string content = AppUpdateService.BuildPortableUpdateScript(ExitedProcessId(), source, Path.Combine(root, "staging"), Path.Combine(root, "p.zip"),
+                appDirectory, null, script, failure, showMessages: false);
+            const string swap = "            Move-File ([System.IO.Path]::Combine($newRoot, $relative)) $target";
+            content = content.Replace(swap, $"            if ($relative -eq '{files[stop]}') {{ [System.Diagnostics.Process]::GetCurrentProcess().Kill() }}\r\n" + swap);
+            File.WriteAllText(script, content, new UTF8Encoding(true));
+            using (var process = Process.Start(AppUpdateService.CreateScriptStartInfo(script, root))!) await process.WaitForExitAsync();
+            string work = Path.Combine(appDirectory, AppUpdateService.WorkDirectoryName), launched = Path.Combine(appDirectory, "launched.txt");
+            Check(!File.Exists(Path.Combine(appDirectory, files[stop])), $"{name}: the update stopped halfway");
+
+            if (overlay == "same") Fill(appDirectory, files, "new", newTime.AddSeconds(1));
+            else if (overlay == "third") Fill(appDirectory, files, "third", thirdTime);
+            else if (overlay == "old") Fill(appDirectory, files, "old", oldTime);
+            else if (overlay == "partial") Fill(appDirectory, files[8..10], "new", newTime);
+            string lockPath = Path.Combine(work, AppUpdateService.LockName);
+            if (overlay == "unwritable") File.SetAttributes(lockPath, FileAttributes.ReadOnly);
+
+            ProcessStartInfo? started = null;
+            Check(InterruptedUpdate.TryRestore(appDirectory, [], info => started = info) && started is not null, $"{name}: the next start checks the files");
+            await RunAsync(started!);
+            // 8 番と 9 番を入れ替える前に止まり、その 2 つだけが上書きされたときは、元のファイルがどこにもありません。
+            bool fails = overlay == "unwritable" || (overlay == "partial" && stop < 8);
+            if (fails)
+            {
+                Check(!File.Exists(launched) && File.Exists(Path.Combine(work, AppUpdateService.JournalName)), $"{name}: a mixed app is not opened");
+                Check(File.Exists(failure) && !File.ReadAllText(failure).Contains("戻しました", StringComparison.Ordinal), $"{name}: the reason is kept");
+                if (overlay == "unwritable") File.SetAttributes(lockPath, FileAttributes.Normal);
+                else Fill(appDirectory, files, "new", newTime);
+                Check(InterruptedUpdate.TryRestore(appDirectory, [], info => started = info), $"{name}: the next start tries again");
+                await RunAsync(started!);
+            }
+            await WaitAsync(() => File.Exists(launched) && !AnyRecorderRunning(appDirectory), $"{name}: the app was not opened");
+            string expected = overlay switch { "same" => "new", "third" => "third", "partial" when fails => "new", _ => "old" };
+            Check(files.All(file => File.ReadAllText(Path.Combine(appDirectory, file)) == expected), $"{name}: every file is of the same version ({expected})");
+            Check(File.ReadAllText(failure).Contains(expected == "old" ? "元のバージョンに戻しました" : "そのまま使います", StringComparison.Ordinal), $"{name}: the result is explained");
+            Check(!Directory.Exists(work) && !File.Exists(Path.Combine(appDirectory, AppUpdateService.RestoreCommandName)), $"{name}: no work files are left");
+        }));
+
+        static void Fill(string directory, string[] names, string text, DateTime time)
+        {
+            Directory.CreateDirectory(directory);
+            foreach (string name in names)
+            {
+                File.WriteAllText(Path.Combine(directory, name), text);
+                File.SetLastWriteTimeUtc(Path.Combine(directory, name), time);
+            }
+        }
     }
 
     private static async Task RunAsync(ProcessStartInfo startInfo)

@@ -99,7 +99,7 @@ public sealed partial class AppUpdateService
                 }
 
                 # 先にすべて写し、ディスクへ書き終えます。空き容量が足りないときなどは、ここで止まり、今のアプリには触れません。
-                $entries = @(foreach ($file in [System.IO.Directory]::GetFiles($sourceRoot, '*', 'AllDirectories')) {
+                $relatives = @(foreach ($file in [System.IO.Directory]::GetFiles($sourceRoot, '*', 'AllDirectories')) {
                     $relative = $file.Substring($sourceRoot.Length).TrimStart('\')
                     $copy = [System.IO.Path]::Combine($newRoot, $relative)
                     [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($copy))
@@ -107,20 +107,25 @@ public sealed partial class AppUpdateService
                     [System.IO.File]::SetAttributes($copy, 'Normal')
                     $stream = New-Object System.IO.FileStream($copy, 'Open', 'ReadWrite', 'None')
                     try { $stream.Flush($true) } finally { $stream.Dispose() }
-                    # E は元のファイルを置き換えるもの、A は新しく加えるものです。
-                    if ([System.IO.File]::Exists([System.IO.Path]::Combine($appDir, $relative))) { "E|$relative" } else { "A|$relative" }
+                    $relative
                 })
                 Write-Flushed ([System.IO.Path]::Combine($workRoot, 'restore.ps1')) $restoreScript $true
                 Wait-ParentExit
                 Wait-OtherApps
 
                 # ここから先で止まっても元に戻せるよう、戻す手段と記録を残してから入れ替えます。
+                # E は元のファイルを置き換えるもの、A は新しく加えるものです。続けて、新しいファイルと元のファイルの大きさと日時を書きます。
+                $entries = @(foreach ($relative in $relatives) {
+                    $original = Get-Stamp ([System.IO.Path]::Combine($appDir, $relative))
+                    if ($original) { $kind = 'E' } else { $kind = 'A'; $original = '-' }
+                    "$kind|$(Get-Stamp ([System.IO.Path]::Combine($newRoot, $relative)))|$original|$relative"
+                })
                 Write-Flushed $restoreCommandPath $restoreCommand $false
                 Write-Flushed "$journalPath.tmp" ([string]::Join("`r`n", $entries)) $false
                 [System.IO.File]::Move("$journalPath.tmp", $journalPath)
                 try {
                     foreach ($entry in $entries) {
-                        $relative = $entry.Substring(2)
+                        $relative = $entry.Split('|')[3]
                         $target = [System.IO.Path]::Combine($appDir, $relative)
                         if ($entry[0] -eq 'E') { Move-File $target ([System.IO.Path]::Combine($oldRoot, $relative)) }
                         Move-File ([System.IO.Path]::Combine($newRoot, $relative)) $target
@@ -175,14 +180,29 @@ public sealed partial class AppUpdateService
         sb.AppendLine(PortableScriptFunctions);
         sb.AppendLine("""
             # 更新か、ほかの復元が続いているときは、そちらに任せます。
-            try { Enter-WorkRoot } catch { exit }
+            try { Enter-WorkRoot } catch {
+                $cause = $_.Exception
+                while ($cause.InnerException) { $cause = $cause.InnerException }
+                # 32 と 33 は、ほかのプロセスが lock を使っていることを示します。それ以外は書き込めない場所なので、理由を表示します。
+                if (($cause.HResult -band 0xFFFF) -notin 32, 33) {
+                    Save-Failure $cause
+                    Show-RestoreHelp
+                }
+                exit
+            }
             $restored = $false
             try {
                 if ([System.IO.File]::Exists($journalPath)) {
                     Wait-OtherApps
-                    Restore-Files
+                    if (Test-Reinstalled) {
+                        # 利用者が ZIP を上書きで展開した後です。戻すと新旧が混ざるので、今のファイルをそのまま使います。
+                        $message = '更新が途中で止まりましたが、その後にアプリのファイルが入れ直されていたため、今のファイルをそのまま使います。'
+                    } else {
+                        Restore-Files
+                        $message = '更新が途中で止まったため、元のバージョンに戻しました。'
+                    }
                     Remove-Journal
-                    Save-Failure (New-Object System.Exception '更新が途中で止まったため、元のバージョンに戻しました。')
+                    Save-Failure (New-Object System.Exception $message)
                 } else {
                     Remove-Item -LiteralPath $restoreCommandPath -Force -ErrorAction SilentlyContinue
                 }
@@ -332,11 +352,41 @@ public sealed partial class AppUpdateService
             Remove-Item -LiteralPath $restoreCommandPath -Force -ErrorAction SilentlyContinue
         }
 
+        # ファイルの大きさと更新日時です。同じドライブの中で移動しても変わりません。ファイルがなければ空にします。
+        function Get-Stamp([string]$path) {
+            $file = New-Object System.IO.FileInfo $path
+            if ($file.Exists) { "$($file.Length),$($file.LastWriteTimeUtc.Ticks)" } else { '' }
+        }
+
+        # FAT と ZIP の日時は 2 秒刻みなので、2 秒までの差は同じとみなします。
+        function Test-SameStamp([string]$left, [string]$right) {
+            if (-not $left.Contains(',') -or -not $right.Contains(',')) { return $false }
+            $a = $left.Split(','); $b = $right.Split(',')
+            return $a[0] -eq $b[0] -and [Math]::Abs([long]$a[1] - [long]$b[1]) -le 20000000
+        }
+
+        # 入れ替えが止まった後に、利用者がアプリのファイルをすべて入れ直したかどうか。
+        # 入れ替えのままではありえないファイルがあり、入れ替え前のまま残ったファイルが 1 つもないときだけ、入れ直したとみなします。
+        function Test-Reinstalled {
+            $changed = $false
+            foreach ($entry in [System.IO.File]::ReadAllLines($journalPath)) {
+                $kind, $newStamp, $oldStamp, $relative = $entry.Split('|')
+                $current = Get-Stamp ([System.IO.Path]::Combine($appDir, $relative))
+                if (-not $current) { return $false }
+                # 新しいファイルが作業用フォルダーに残っていれば、まだ入れ替えていません。
+                $waiting = [System.IO.File]::Exists([System.IO.Path]::Combine($newRoot, $relative))
+                if ($waiting -and (Test-SameStamp $current $oldStamp)) {
+                    if (-not (Test-SameStamp $newStamp $oldStamp)) { return $false }
+                } elseif ($waiting -or -not (Test-SameStamp $current $newStamp)) { $changed = $true }
+            }
+            return $changed
+        }
+
         # 入れ替えたファイルをすべて元に戻します。1 つでも戻せなければ、残りを戻してから例外にします。
         function Restore-Files {
             $firstError = $null
             foreach ($entry in [System.IO.File]::ReadAllLines($journalPath)) {
-                $relative = $entry.Substring(2)
+                $oldStamp, $relative = $entry.Split('|')[2, 3]
                 $target = [System.IO.Path]::Combine($appDir, $relative)
                 $new = [System.IO.Path]::Combine($newRoot, $relative)
                 $old = [System.IO.Path]::Combine($oldRoot, $relative)
@@ -348,6 +398,8 @@ public sealed partial class AppUpdateService
                     }
                     if ($saved) { Move-File $old $target }
                     elseif ($entry[0] -eq 'E' -and -not [System.IO.File]::Exists($target)) { throw "元のファイルが見つかりません: $relative" }
+                    # 展開を途中でやめたときなど、退避していないファイルが変わっていれば、元のバージョンにそろいません。
+                    elseif ($entry[0] -eq 'E' -and -not (Test-SameStamp (Get-Stamp $target) $oldStamp)) { throw "元のファイルが変わっています: $relative" }
                 } catch {
                     if (-not $firstError) { $firstError = $_.Exception }
                 }
@@ -356,8 +408,8 @@ public sealed partial class AppUpdateService
         }
 
         function Show-RestoreHelp {
-            $text = "更新を元に戻せませんでした。ほかのウィンドウを閉じてから、アプリのフォルダーの「$restoreCommandName」をダブルクリックしてください。`n`n" +
-                "それでも直らないときは、リリースページから ZIP をダウンロードし、このフォルダーに上書きで展開してください。`n`n$appDir"
+            $text = "更新を元に戻せませんでした。アプリのフォルダーに書き込めることを確かめ、ほかのウィンドウを閉じてから、フォルダーの中の「$restoreCommandName」をダブルクリックしてください。`n`n" +
+                "それでも直らないときは、リリースページから ZIP をダウンロードし、新しいフォルダーに展開して使ってください。設定はそのまま引き継がれます。`n`n$appDir"
             if (-not $showMessages) { return }
             Add-Type -AssemblyName System.Windows.Forms
             [void][System.Windows.Forms.MessageBox]::Show($text, $appName, 'OK', 'Warning')
